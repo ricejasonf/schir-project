@@ -83,8 +83,8 @@ struct nbdl::get_impl<foo::keyed> {
   (match-path Root (get-path Root)
     (lambda (X) (visit Sink (get-path X)))))
 
-; // Expand a match key into an overload of its type and a copy
-; // of the else (noop by default) that receives nbdl::not_matched.
+; // Expand a match key from another root into an overload of its type
+; // and a copy of the else (noop by default) that receives nbdl::not_matched.
 ; // CHECK-LABEL: @test_match_path_alt(
 ; // CHECK: "nbdl.match"
 ; // CHECK: ^bb0(%{{.*}}: !nbdl.store<!nbdl.cpp<"int">>):
@@ -104,8 +104,8 @@ struct nbdl::get_impl<foo::keyed> {
          (lambda (X) (visit Sink (get-path X))))))
     (else => noop)))
 
-; // Select the alternative of a variant that the path names
-; // and copy the else for each other alternative.
+; // Select the alternative of a variant that a path from another root
+; // names and copy the else for each other alternative.
 ; // CHECK-LABEL: @test_match_path_catch_all(
 ; // CHECK: ^bb0(%{{.*}}: !nbdl.store<!nbdl.cpp<"std::{{basic_string<.*>|string}}">>):
 ; // CHECK: "nbdl.get_path"
@@ -131,7 +131,7 @@ struct nbdl::get_impl<foo::keyed> {
          (lambda (X) (visit Sink (get-path X))))))
     (else => noop)))
 
-; // Match a nested path from the root as a key with a single copy
+; // Match a nested path from another root as a key with a single copy
 ; // of the else for the match key.
 ; // CHECK-LABEL: @test_match_path_nested(
 ; // CHECK: "nbdl.tag"() : () -> !nbdl.tag<!nbdl.cpp<"nbdl::not_matched">>

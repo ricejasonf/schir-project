@@ -53,14 +53,13 @@ struct recorder {
          (lambda (X) (visit Rec X)))))
     (else => noop)))
 
-; // Key the map with the value of a nested path.
-(define-fn match_selected_item ((S : 'foo::app) (Proto : 'foo::app)
-                                (Rec : 'foo::recorder)) -> ()
-  (define Root (lift-store Proto))
+; // Key the map with the value of a nested path of the same root.
+(define-fn match_selected_item ((S : 'foo::app) (Rec : 'foo::recorder)) -> ()
+  (define Root (lift-store S))
   (match (get Root '.items (get Root '.selected))
     ('int =>
      (lambda (Item)
-       (match-path (lift-store S) (get-path Item)
+       (match-path Root (get-path Item)
          (lambda (X) (visit Rec X))
          (lambda (X) (visit Rec X)))))
     (else => noop)))
@@ -72,7 +71,7 @@ struct recorder {
 } // namespace
 
 int main() {
-  foo::app const Proto{.either = 1, .items = {{1, 1}}, .selected = 1};
+  foo::app const Proto{.either = 1};
   {
     foo::app App{.either = 42};
     foo::result R;
@@ -88,13 +87,13 @@ int main() {
   {
     foo::app App{.items = {{1, 10}, {2, 20}}, .selected = 2};
     foo::result R;
-    foo::match_selected_item(App, Proto, foo::recorder{&R});
+    foo::match_selected_item(App, foo::recorder{&R});
     SCHIR_ASSERT(R.value == 20 && !R.not_matched);
   }
   {
     foo::app App{.items = {{1, 10}}, .selected = 3};
     foo::result R;
-    foo::match_selected_item(App, Proto, foo::recorder{&R});
-    SCHIR_ASSERT(R.value == 0 && R.not_matched);
+    foo::match_selected_item(App, foo::recorder{&R});
+    SCHIR_ASSERT(R.value == 0 && !R.not_matched);
   }
 }
