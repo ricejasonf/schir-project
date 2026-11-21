@@ -1293,48 +1293,9 @@ struct InferFuncResultType : mlir::OpRewritePattern<mlir::func::FuncOp> {
   }
 };
 
-// Inline match that simplifies to the identity operation.
-struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
+// Select the overload of a match for an alternative.
+struct SelectOverloadPattern : OpRewriteSchirClang<nbdl_spec::MatchOp> {
   using Base::Base;
-
-  llvm::LogicalResult matchAndRewrite(
-      nbdl_spec::MatchOp Op, mlir::PatternRewriter& Rewriter) const override {
-    if (!Op.hasUnitKey())
-      return Rewriter.notifyMatchFailure(Op, "match has a key");
-
-    mlir::Value Store = Op.getStore();
-    mlir::Type StoreAltT = getSingleAlt(Store);
-    if (!StoreAltT)
-      return Rewriter.notifyMatchFailure(Op, "store is not single alt");
-
-    // Non-C++ types have no mechanism to implement match.
-    llvm::StringRef CppTypeStr = getCppTypename(Store);
-    if (!CppTypeStr.empty()) {
-      bool IsIdentity = false;
-      schir::SourceLocation Loc(mlir::OpaqueLoc
-          ::getUnderlyingLocationOrNull<
-            schir::SourceLocationEncoding*>(Op.getLoc()));
-      auto [SCResult, ErrorMsg] = WithSchirClang(
-        [&](schir::SchirClang SchirClang) {
-          std::string Expr = ("!::nbdl::detail::HasMatchUnitImpl<" +
-                              CppTypeStr + ">").str();
-          IsIdentity = SchirClang.ExprEvalBool(Loc, Expr);
-        });
-      if (llvm::failed(SCResult))
-        return Rewriter.notifyMatchFailure(Op, "clang evaluation failed: " +
-                                               ErrorMsg);
-      if (!IsIdentity)
-        return Rewriter.notifyMatchFailure(Op, "store implements unit match");
-    }
-
-    mlir::Region* Selected = selectOverload(Op, StoreAltT);
-    if (!Selected)
-      return Rewriter.notifyMatchFailure(Op, "overload cannot be selected");
-
-    Rewriter.inlineBlockBefore(&Selected->front(), Op, Store);
-    Rewriter.eraseOp(Op);
-    return llvm::success();
-  }
 
   // Select the first overload that matches StoreAltT checking linearly.
   // Return nullptr if no overload matches.
@@ -1344,6 +1305,8 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
     // computed lazily when compared to a C++ type.
     std::optional<std::string> LiteralCppTypename;
     for (mlir::Region& Overload : Op.getOverloads()) {
+      if (Overload.getNumArguments() != 1)
+        return nullptr;
       auto ST = dyn_cast<nbdl_spec::StoreType>(
           Overload.getArgument(0).getType());
       if (!ST)
@@ -1391,6 +1354,155 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
     if (llvm::failed(SCResult))
       return {};
     return Canonical;
+  }
+};
+
+// Inline match that simplifies to the identity operation.
+struct InlineMatch : SelectOverloadPattern {
+  using SelectOverloadPattern::SelectOverloadPattern;
+
+  llvm::LogicalResult matchAndRewrite(
+      nbdl_spec::MatchOp Op, mlir::PatternRewriter& Rewriter) const override {
+    if (!Op.hasUnitKey())
+      return Rewriter.notifyMatchFailure(Op, "match has a key");
+
+    mlir::Value Store = Op.getStore();
+    mlir::Type StoreAltT = getSingleAlt(Store);
+    if (!StoreAltT)
+      return Rewriter.notifyMatchFailure(Op, "store is not single alt");
+
+    // Non-C++ types have no mechanism to implement match.
+    llvm::StringRef CppTypeStr = getCppTypename(Store);
+    if (!CppTypeStr.empty()) {
+      bool IsIdentity = false;
+      schir::SourceLocation Loc(mlir::OpaqueLoc
+          ::getUnderlyingLocationOrNull<
+            schir::SourceLocationEncoding*>(Op.getLoc()));
+      auto [SCResult, ErrorMsg] = WithSchirClang(
+        [&](schir::SchirClang SchirClang) {
+          std::string Expr = ("!::nbdl::detail::HasMatchUnitImpl<" +
+                              CppTypeStr + ">").str();
+          IsIdentity = SchirClang.ExprEvalBool(Loc, Expr);
+        });
+      if (llvm::failed(SCResult))
+        return Rewriter.notifyMatchFailure(Op, "clang evaluation failed: " +
+                                               ErrorMsg);
+      if (!IsIdentity)
+        return Rewriter.notifyMatchFailure(Op, "store implements unit match");
+    }
+
+    mlir::Region* Selected = selectOverload(Op, StoreAltT);
+    if (!Selected)
+      return Rewriter.notifyMatchFailure(Op, "overload cannot be selected");
+
+    Rewriter.inlineBlockBefore(&Selected->front(), Op, Store);
+    Rewriter.eraseOp(Op);
+    return llvm::success();
+  }
+};
+
+// Collect the objects that the root of V is made of.
+void collectRootObjects(mlir::Value V,
+                        llvm::SmallPtrSetImpl<mlir::Value>& Objects) {
+  mlir::Value Root = schir_common::getReadFromRoot(V);
+  if (!Objects.insert(Root).second)
+    return;
+  if (auto Lift = Root.getDefiningOp<nbdl_spec::LiftStoreOp>())
+    collectRootObjects(Lift.getValue(), Objects);
+  else if (auto Compose = Root.getDefiningOp<nbdl_spec::StoreComposeOp>())
+    for (mlir::Value Operand : Compose->getOperands())
+      collectRootObjects(Operand, Objects);
+}
+
+// Return true if Op or an operation nested in it may mutate an object
+// in RootObjects.
+bool mayMutateRoot(mlir::Operation& Op,
+                   llvm::SmallPtrSetImpl<mlir::Value> const& RootObjects) {
+  return Op.walk([&](mlir::Operation* Nested) {
+    // Assume that a visit of a closure mutates every root.
+    auto Visit = dyn_cast<nbdl_spec::VisitOp>(Nested);
+    if (Visit && isClosureType(Visit.getFn().getType()))
+      return mlir::WalkResult::interrupt();
+    auto Access = dyn_cast<schir_common::ValueAccess>(Nested);
+    if (!Access)
+      return mlir::WalkResult::advance();
+    for (mlir::OpOperand& Operand : Nested->getOpOperands()) {
+      if (!Access.isMutated(Operand))
+        continue;
+      llvm::SmallPtrSet<mlir::Value, 4> Objects;
+      collectRootObjects(Operand.get(), Objects);
+      if (llvm::any_of(Objects, [&](mlir::Value Object) {
+            return RootObjects.contains(Object);
+          }))
+        return mlir::WalkResult::interrupt();
+    }
+    return mlir::WalkResult::advance();
+  }).wasInterrupted();
+}
+
+// Replace a match of a node with its overload for the alternative that an
+// enclosing overload of a match of the same node selected.
+struct FoldSelectedMatch : SelectOverloadPattern {
+  using SelectOverloadPattern::SelectOverloadPattern;
+
+  llvm::LogicalResult matchAndRewrite(
+      nbdl_spec::MatchOp Op, mlir::PatternRewriter& Rewriter) const override {
+    if (Op->getParentOfType<nbdl_spec::DefineMatchFnOp>())
+      return Rewriter.notifyMatchFailure(Op, "match is in a match-fn");
+    mlir::FailureOr<nbdl_spec::RootedPath> Node =
+      nbdl_spec::resolveMatchedPath(Op);
+    if (llvm::failed(Node))
+      return Rewriter.notifyMatchFailure(Op, "node path is not resolved");
+    llvm::SmallPtrSet<mlir::Value, 4> RootObjects;
+    collectRootObjects(Node->Root, RootObjects);
+
+    // Walk up the enclosing overloads checking the operations before each.
+    mlir::Operation* Cur = Op;
+    while (true) {
+      mlir::Block* Body = Cur->getBlock();
+      for (mlir::Operation& Prev :
+           llvm::make_range(Body->begin(), Cur->getIterator()))
+        if (mayMutateRoot(Prev, RootObjects))
+          return Rewriter.notifyMatchFailure(Op, "node may be mutated");
+      mlir::Operation* Parent = Cur->getParentOp();
+      if (auto Match = dyn_cast<nbdl_spec::MatchOp>(Parent)) {
+        if (mlir::Type AltT = getSelectedAlt(Match, *Body, *Node))
+          return fold(Op, Body->getArgument(0), AltT, Rewriter);
+      } else if (!isa<nbdl_spec::MatchIfOp, nbdl_spec::ScopeOp>(Parent)) {
+        return Rewriter.notifyMatchFailure(Op, "no overload selects the node");
+      }
+      Cur = Parent;
+    }
+  }
+
+  // Get the single alternative of the argument of Overload if Match
+  // selects it from Node or return null.
+  static mlir::Type getSelectedAlt(nbdl_spec::MatchOp Match,
+                                   mlir::Block& Overload,
+                                   nbdl_spec::RootedPath Node) {
+    if (Overload.getNumArguments() != 1)
+      return {};
+    mlir::Type AltT = getSingleAlt(Overload.getArgument(0));
+    if (!AltT)
+      return {};
+    mlir::FailureOr<nbdl_spec::RootedPath> Matched =
+      nbdl_spec::resolveMatchedPath(Match);
+    if (llvm::failed(Matched) || Matched->Root != Node.Root ||
+        Matched->Path != Node.Path)
+      return {};
+    return AltT;
+  }
+
+  // Inline the overload of Op for AltT with Arg as its argument.
+  llvm::LogicalResult fold(nbdl_spec::MatchOp Op, mlir::Value Arg,
+                           mlir::Type AltT,
+                           mlir::PatternRewriter& Rewriter) const {
+    mlir::Region* Selected = selectOverload(Op, AltT);
+    if (!Selected || Selected->getNumArguments() != 1)
+      return Rewriter.notifyMatchFailure(Op, "overload cannot be selected");
+    Rewriter.inlineBlockBefore(&Selected->front(), Op, Arg);
+    Rewriter.eraseOp(Op);
+    return llvm::success();
   }
 };
 
@@ -1767,6 +1879,8 @@ public:
     PS.add<InferLoopArgType>(Ctx);
     PS.add<SimplifySettledLoop>(Ctx);
     PS.add<InlineMatch>(SchirClangOpt.get(), Ctx);
+    PS.add<FoldSelectedMatch>(SchirClangOpt.get(), Ctx,
+                              mlir::PatternBenefit(2));
     PS.add<ForwardStoreComposeMatch>(Ctx);
     PS.add<ResolveGetParent>(Ctx);
     PS.add<ResolveGetPath>(Ctx);

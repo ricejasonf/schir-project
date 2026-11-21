@@ -107,6 +107,10 @@ mlir::FailureOr<RootedPath> resolveStorePath(mlir::Operation* Op,
                                              mlir::Value Store,
                                              bool Diagnose);
 
+// Get the root of the element that Match selects from and the path of
+// the element from it or fail.
+mlir::FailureOr<RootedPath> resolveMatchedPath(MatchOp Match);
+
 // Indicate if Owner may own Store as a part of its object, by their paths
 // from a root, or by their roots if a path does not resolve.
 bool mayOwnStore(mlir::Operation* Op, mlir::Value Owner, mlir::Value Store);

@@ -174,7 +174,7 @@ struct sink {
 ; // CHECK: (other_root 28)
 ; // CHECK-NEXT: (plain_visit 21)
 ; // CHECK-NEXT: (read_again 36)
-; // CHECK-NEXT: (same_root_path 17)
+; // CHECK-NEXT: (same_root_path 16)
 ; // CHECK-NEXT: (use_mutated 15)
 ; // CHECK-NEXT: (sibling 17)
 ; // CHECK-NEXT: (child_stable 22)

@@ -199,12 +199,11 @@ struct set_count {
 {
 ; // Report a use of the argument whose path a same-root match-path takes
 ; // after a mut visit in the match-path.
-; // PATH: mut_visit_errors.cpp:[[@LINE+20]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::match_path_then_use
-; // PATH: [[@LINE+14]]:{{[0-9]+}}: note: (schir_scheme) invariant use of v7 by nbdl.visit #12 is violated after 12 steps
-; // PATH: [[@LINE+4]]:{{[0-9]+}}: note: (schir_scheme) initial state: invalid = {}, pc = 0
-; // PATH: [[@LINE+6]]:{{[0-9]+}}: note: (schir_scheme) step 5, nbdl.match #4 region 1 defines v7: invalid = {}, pc = 6
-; // PATH: [[@LINE+8]]:{{[0-9]+}}: note: (schir_scheme) step 9, nbdl.match #9 region 0 defines v10: invalid = {}, pc = 10
-; // PATH: [[@LINE+8]]:{{[0-9]+}}: note: (schir_scheme) step 10, nbdl.visit #10 mutates v3: invalid = {v10, v5, v7, v9}, pc = 11
+; // PATH: mut_visit_errors.cpp:[[@LINE+19]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::match_path_then_use
+; // PATH: [[@LINE+13]]:{{[0-9]+}}: note: (schir_scheme) invariant use of v7 by nbdl.visit #11 is violated after 11 steps
+; // PATH: [[@LINE+3]]:{{[0-9]+}}: note: (schir_scheme) initial state: invalid = {}, pc = 0
+; // PATH: [[@LINE+5]]:{{[0-9]+}}: note: (schir_scheme) step 5, nbdl.match #4 region 1 defines v7: invalid = {}, pc = 6
+; // PATH: [[@LINE+8]]:{{[0-9]+}}: note: (schir_scheme) step 9, nbdl.visit #9 mutates v3: invalid = {v5, v7, v9}, pc = 10
 (define-fn match_path_then_use ((S : 'foo::app) (Set : 'foo::set_text)
                                 (Sink : 'foo::sink)) -> ()
   (define Root (lift-store S))

@@ -146,6 +146,20 @@ public:
     return V;
   }
 
+  // Get the root of the element that a match of Store with Key selects
+  // from and append the keys of its path to Keys or return null on failure.
+  mlir::Value resolveMatched(mlir::Value Store, mlir::Value Key,
+                             llvm::SmallVectorImpl<mlir::TypeAttr>& Keys) {
+    mlir::Value Root = resolve(Store, Keys);
+    if (!Root || !Key || isa<UnitType>(Key.getType()))
+      return Root;
+    mlir::TypeAttr Type = resolveKey(Key, Root);
+    if (!Type)
+      return {};
+    Keys.push_back(Type);
+    return Root;
+  }
+
 private:
   // Return true if V is a root store.
   static bool isRoot(mlir::Value V) {
@@ -213,6 +227,15 @@ nbdl_spec::resolveStorePath(mlir::Operation* Op, mlir::Value Store,
   if (!Root)
     return mlir::failure();
   return RootedPath{Root, getPath(Op->getContext(), Keys)};
+}
+
+mlir::FailureOr<RootedPath> nbdl_spec::resolveMatchedPath(MatchOp Match) {
+  llvm::SmallVector<mlir::TypeAttr, 4> Keys;
+  mlir::Value Root = StorePathResolver(Match, /*Diagnose=*/false)
+    .resolveMatched(Match.getStore(), Match.getKey(), Keys);
+  if (!Root)
+    return mlir::failure();
+  return RootedPath{Root, getPath(Match.getContext(), Keys)};
 }
 
 // Return true if the root stores may be the same object.
