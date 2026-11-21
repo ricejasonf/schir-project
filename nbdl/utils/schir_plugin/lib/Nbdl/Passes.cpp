@@ -1534,9 +1534,9 @@ struct ExpandMatchPath : mlir::OpRewritePattern<nbdl_spec::MatchOp> {
     if (Op.getOverloads().size() != 2)
       return Rewriter.notifyMatchFailure(Op,
           "expecting a then and an else overload");
-    mlir::FailureOr<nbdl_spec::PathType> StorePath =
+    mlir::FailureOr<nbdl_spec::RootedPath> StorePath =
       nbdl_spec::resolveStorePath(Op, Op.getStore(), /*Diagnose=*/false);
-    if (llvm::failed(StorePath) || !StorePath->isRoot())
+    if (llvm::failed(StorePath) || !StorePath->Path.isRoot())
       return Rewriter.notifyMatchFailure(Op, "store is not a known root");
     Builder(Op, Rewriter).build();
     mlir::Operation* Key = Op.getKey().getDefiningOp();
@@ -1589,11 +1589,11 @@ struct ResolveGetPath : mlir::OpRewritePattern<nbdl_spec::GetPathOp> {
       return Rewriter.notifyMatchFailure(Op, "path already resolved");
     if (Op->getParentOfType<nbdl_spec::DefineMatchFnOp>())
       return Rewriter.notifyMatchFailure(Op, "path is in a match-fn");
-    mlir::FailureOr<nbdl_spec::PathType> Path =
+    mlir::FailureOr<nbdl_spec::RootedPath> Path =
       nbdl_spec::resolveStorePath(Op, Op.getStore(), /*Diagnose=*/false);
     if (llvm::failed(Path))
       return Rewriter.notifyMatchFailure(Op, "path is not resolved");
-    Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(*Path); });
+    Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(Path->Path); });
     return llvm::success();
   }
 };
@@ -1674,7 +1674,7 @@ llvm::LogicalResult checkMatchPaths(mlir::Operation* Root) {
     if (!Match || !nbdl_spec::getMatchPath(Match))
       return mlir::WalkResult::advance();
     HasError = true;
-    mlir::FailureOr<nbdl_spec::PathType> StorePath =
+    mlir::FailureOr<nbdl_spec::RootedPath> StorePath =
       nbdl_spec::resolveStorePath(Match, Match.getStore(), /*Diagnose=*/true);
     if (llvm::succeeded(StorePath))
       Match.emitError("match-path expecting root store");
@@ -1693,13 +1693,13 @@ llvm::LogicalResult resolveStorePaths(mlir::Operation* Root) {
     auto GetPath = dyn_cast<nbdl_spec::GetPathOp>(Op);
     if (!GetPath || GetPath.getType().isResolved())
       return mlir::WalkResult::advance();
-    mlir::FailureOr<nbdl_spec::PathType> Path =
+    mlir::FailureOr<nbdl_spec::RootedPath> Path =
       nbdl_spec::resolveStorePath(GetPath, GetPath.getStore(),
                                   /*Diagnose=*/true);
     if (llvm::failed(Path))
       HasError = true;
     else
-      GetPath.getResult().setType(*Path);
+      GetPath.getResult().setType(Path->Path);
     return mlir::WalkResult::advance();
   });
   return llvm::failure(HasError);

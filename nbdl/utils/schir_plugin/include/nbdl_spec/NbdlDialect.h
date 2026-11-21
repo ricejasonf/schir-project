@@ -95,10 +95,17 @@ bool isPathPrefix(PathType Prefix, PathType P);
 // Indicate if A may resolve to a prefix of B or vice versa.
 bool mayAliasPaths(PathType A, PathType B);
 
-// Get the path of Store from its root
+// Hold the root store of a store and the path of the store from it.
+struct RootedPath {
+  mlir::Value Root;
+  PathType Path;
+};
+
+// Get the root and path of Store
 // or fail, emitting an error at Op if Diagnose is set.
-mlir::FailureOr<PathType> resolveStorePath(mlir::Operation* Op,
-                                           mlir::Value Store, bool Diagnose);
+mlir::FailureOr<RootedPath> resolveStorePath(mlir::Operation* Op,
+                                             mlir::Value Store,
+                                             bool Diagnose);
 
 // Indicate if Owner may own Store as a part of its object, by their paths
 // from a root, or by their roots if a path does not resolve.

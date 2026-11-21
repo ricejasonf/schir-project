@@ -205,13 +205,14 @@ private:
 };
 } // namespace
 
-mlir::FailureOr<PathType> nbdl_spec::resolveStorePath(mlir::Operation* Op,
-                                                      mlir::Value Store,
-                                                      bool Diagnose) {
+mlir::FailureOr<RootedPath>
+nbdl_spec::resolveStorePath(mlir::Operation* Op, mlir::Value Store,
+                            bool Diagnose) {
   llvm::SmallVector<mlir::TypeAttr, 4> Keys;
-  if (!StorePathResolver(Op, Diagnose).resolve(Store, Keys))
+  mlir::Value Root = StorePathResolver(Op, Diagnose).resolve(Store, Keys);
+  if (!Root)
     return mlir::failure();
-  return getPath(Op->getContext(), Keys);
+  return RootedPath{Root, getPath(Op->getContext(), Keys)};
 }
 
 // Return true if the root stores may be the same object.
