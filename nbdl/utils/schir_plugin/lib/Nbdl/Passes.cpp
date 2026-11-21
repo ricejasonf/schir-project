@@ -71,6 +71,8 @@ std::string canonicalizeCppTypename(schir::SchirClang SchirClang,
 // to perform introspection on C++.
 class RewriteSchirClangBaseBase {
   SchirClangMutex* SchirClangOpt;
+  mutable llvm::SmallVector<std::pair<mlir::Type, std::string>, 2>
+    LiteralCppTypenames;
 
 protected:
   RewriteSchirClangBaseBase(SchirClangMutex* SCM)
@@ -86,10 +88,15 @@ protected:
     return withSchirClang(SchirClangOpt, Fn);
   }
 
-  // Get the canonical spelling of a C++ typename
+  // Get the canonical C++ typename of literal type T
   // or an empty string if it cannot be determined.
-  std::string CanonicalizeCppTypename(mlir::Location L,
-                                      llvm::StringRef Typename) const {
+  std::string getLiteralCppTypename(mlir::Location L, mlir::Type T) const {
+    for (auto const& [CachedT, Canonical] : LiteralCppTypenames)
+      if (CachedT == T)
+        return Canonical;
+    llvm::SmallString<32> Typename;
+    if (!schir::MappableToCpp::lookup(T, Typename))
+      return {};
     std::string Canonical;
     auto [SCResult, ErrorMsg] = WithSchirClang(
       [&](schir::SchirClang SchirClang) {
@@ -97,6 +104,7 @@ protected:
       });
     if (llvm::failed(SCResult))
       return {};
+    LiteralCppTypenames.emplace_back(T, Canonical);
     return Canonical;
   }
 };
@@ -1326,12 +1334,12 @@ bool isLiteralType(mlir::Type T) {
 }
 
 // Select the first overload of Op that matches StoreAltT checking linearly
-// with Canonicalize giving the canonical spelling of a C++ typename.
+// with GetLiteralCppTypename giving the canonical C++ typename of StoreAltT.
 // Return nullptr if no overload matches.
 mlir::Region* selectOverload(
     nbdl_spec::MatchOp Op, mlir::Type StoreAltT,
-    llvm::function_ref<std::string(llvm::StringRef)> Canonicalize) {
-  // Compute the canonical C++ typename of a literal type (e.g. i32)
+    llvm::function_ref<std::string()> GetLiteralCppTypename) {
+  // Get the canonical C++ typename of a literal type (e.g. i32)
   // lazily when compared to a C++ type.
   std::optional<std::string> LiteralCppTypename;
   for (mlir::Region& Overload : Op.getOverloads()) {
@@ -1350,11 +1358,8 @@ mlir::Region* selectOverload(
       } else if (auto CT = dyn_cast<nbdl_spec::CppType>(AltT);
                  CT && isLiteralType(StoreAltT)) {
         // Match types of literals to corresponding c++ types.
-        if (!LiteralCppTypename) {
-          llvm::SmallString<32> Typename;
-          LiteralCppTypename = schir::MappableToCpp::lookup(StoreAltT, Typename)
-                               ? Canonicalize(Typename) : std::string();
-        }
+        if (!LiteralCppTypename)
+          LiteralCppTypename = GetLiteralCppTypename();
         if (!LiteralCppTypename->empty() &&
             CT.getCppTypename() == *LiteralCppTypename)
           return &Overload;
@@ -1398,10 +1403,9 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
         return Rewriter.notifyMatchFailure(Op, "store implements unit match");
     }
 
-    mlir::Region* Selected = selectOverload(Op, StoreAltT,
-      [&](llvm::StringRef Typename) {
-        return CanonicalizeCppTypename(Op.getLoc(), Typename);
-      });
+    mlir::Region* Selected = selectOverload(Op, StoreAltT, [&] {
+      return getLiteralCppTypename(Op.getLoc(), StoreAltT);
+    });
     if (!Selected)
       return Rewriter.notifyMatchFailure(Op, "overload cannot be selected");
 
@@ -1507,10 +1511,9 @@ struct FoldSelectedMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
   llvm::LogicalResult fold(nbdl_spec::MatchOp Op, mlir::Value Arg,
                            mlir::Type AltT,
                            mlir::PatternRewriter& Rewriter) const {
-    mlir::Region* Selected = selectOverload(Op, AltT,
-      [&](llvm::StringRef Typename) {
-        return CanonicalizeCppTypename(Op.getLoc(), Typename);
-      });
+    mlir::Region* Selected = selectOverload(Op, AltT, [&] {
+      return getLiteralCppTypename(Op.getLoc(), AltT);
+    });
     if (!Selected || Selected->getNumArguments() != 1)
       return Rewriter.notifyMatchFailure(Op, "overload cannot be selected");
     Rewriter.inlineBlockBefore(&Selected->front(), Op, Arg);
