@@ -41,6 +41,32 @@ struct SchirClangMutex {
   { }
 };
 
+// Call Fn with exclusive access to the Clang instance of SCM.
+std::pair<llvm::LogicalResult, std::string>
+withSchirClang(SchirClangMutex* SCM,
+               llvm::function_ref<void(schir::SchirClang)> Fn) {
+  if (!SCM)
+    return {llvm::failure(), "no SchirClang instance"};
+
+  auto& [Mutex, Impl] = *SCM;
+  std::lock_guard LG(Mutex);
+  schir::SchirClang SchirClang(Impl);
+  Fn(SchirClang);
+  if (SchirClang.HasError())
+    return {llvm::failure(), SchirClang.ErrorMsg};
+  else
+    return {llvm::success(), {}};
+}
+
+// Get the canonical spelling of a C++ typename.
+std::string canonicalizeCppTypename(schir::SchirClang SchirClang,
+                                    mlir::Location L,
+                                    llvm::StringRef Typename) {
+  schir::SourceLocation Loc(mlir::OpaqueLoc
+      ::getUnderlyingLocationOrNull<schir::SourceLocationEncoding*>(L));
+  return SchirClang.ParseType(Loc, Typename);
+}
+
 // Enable some patterns to use our Clang integration
 // to perform introspection on C++.
 class RewriteSchirClangBaseBase {
@@ -57,21 +83,22 @@ protected:
 
   std::pair<llvm::LogicalResult, std::string>
   WithSchirClang(llvm::function_ref<void(schir::SchirClang)> Fn) const {
-    if (!HasSchirClang())
-      return {llvm::failure(), "no SchirClang instance"};
-
-    auto& [Mutex, Impl] = *SchirClangOpt;
-    std::lock_guard LG(Mutex);
-    schir::SchirClang SchirClang(Impl);
-    Fn(SchirClang);
-    if (SchirClang.HasError())
-      return {llvm::failure(), SchirClang.ErrorMsg};
-    else
-      return {llvm::success(), {}};
+    return withSchirClang(SchirClangOpt, Fn);
   }
 
-  llvm::LogicalResult CheckVisitArgs(nbdl_spec::VisitOp Op,
-                                     mlir::func::FuncOp CalleeFn) const;
+  // Get the canonical spelling of a C++ typename
+  // or an empty string if it cannot be determined.
+  std::string CanonicalizeCppTypename(mlir::Location L,
+                                      llvm::StringRef Typename) const {
+    std::string Canonical;
+    auto [SCResult, ErrorMsg] = WithSchirClang(
+      [&](schir::SchirClang SchirClang) {
+        Canonical = canonicalizeCppTypename(SchirClang, L, Typename);
+      });
+    if (llvm::failed(SCResult))
+      return {};
+    return Canonical;
+  }
 };
 
 template <typename Base_>
@@ -1293,73 +1320,53 @@ struct InferFuncResultType : mlir::OpRewritePattern<mlir::func::FuncOp> {
   }
 };
 
-// Select the overload of a match for an alternative.
-struct SelectOverloadPattern : OpRewriteSchirClang<nbdl_spec::MatchOp> {
-  using Base::Base;
+// Return true if T is a literal type that may match its corresponding C++ type.
+bool isLiteralType(mlir::Type T) {
+  return T.isSignlessInteger(32) || T.isF32();
+}
 
-  // Select the first overload that matches StoreAltT checking linearly.
-  // Return nullptr if no overload matches.
-  mlir::Region* selectOverload(nbdl_spec::MatchOp Op,
-                               mlir::Type StoreAltT) const {
-    // The canonical C++ typename of a literal type (e.g. i32)
-    // computed lazily when compared to a C++ type.
-    std::optional<std::string> LiteralCppTypename;
-    for (mlir::Region& Overload : Op.getOverloads()) {
-      if (Overload.getNumArguments() != 1)
-        return nullptr;
-      auto ST = dyn_cast<nbdl_spec::StoreType>(
-          Overload.getArgument(0).getType());
-      if (!ST)
-        return nullptr;
-      if (ST.getAlts().empty())
+// Select the first overload of Op that matches StoreAltT checking linearly
+// with Canonicalize giving the canonical spelling of a C++ typename.
+// Return nullptr if no overload matches.
+mlir::Region* selectOverload(
+    nbdl_spec::MatchOp Op, mlir::Type StoreAltT,
+    llvm::function_ref<std::string(llvm::StringRef)> Canonicalize) {
+  // Compute the canonical C++ typename of a literal type (e.g. i32)
+  // lazily when compared to a C++ type.
+  std::optional<std::string> LiteralCppTypename;
+  for (mlir::Region& Overload : Op.getOverloads()) {
+    if (Overload.getNumArguments() != 1)
+      return nullptr;
+    auto ST = dyn_cast<nbdl_spec::StoreType>(
+        Overload.getArgument(0).getType());
+    if (!ST)
+      return nullptr;
+    if (ST.getAlts().empty())
+      return &Overload;
+    for (mlir::TypeAttr TA : ST.getAlts()) {
+      mlir::Type AltT = TA.getValue();
+      if (AltT == StoreAltT) {
         return &Overload;
-      for (mlir::TypeAttr TA : ST.getAlts()) {
-        mlir::Type AltT = TA.getValue();
-        if (AltT == StoreAltT) {
-          return &Overload;
-        } else if (auto CT = dyn_cast<nbdl_spec::CppType>(AltT);
-                   CT && isLiteralType(StoreAltT)) {
-          // Match types of literals to corresponding c++ types.
-          if (!LiteralCppTypename)
-            LiteralCppTypename = getCanonicalCppTypename(Op, StoreAltT);
-          if (!LiteralCppTypename->empty() &&
-              CT.getCppTypename() == *LiteralCppTypename)
-            return &Overload;
+      } else if (auto CT = dyn_cast<nbdl_spec::CppType>(AltT);
+                 CT && isLiteralType(StoreAltT)) {
+        // Match types of literals to corresponding c++ types.
+        if (!LiteralCppTypename) {
+          llvm::SmallString<32> Typename;
+          LiteralCppTypename = schir::MappableToCpp::lookup(StoreAltT, Typename)
+                               ? Canonicalize(Typename) : std::string();
         }
+        if (!LiteralCppTypename->empty() &&
+            CT.getCppTypename() == *LiteralCppTypename)
+          return &Overload;
       }
     }
-    return nullptr;
   }
-
-  // Literal types that may match their corresponding C++ types.
-  static bool isLiteralType(mlir::Type T) {
-    return T.isSignlessInteger(32) || T.isF32();
-  }
-
-  // Get the canonical C++ typename that T maps to
-  // or an empty string if it cannot be determined.
-  std::string getCanonicalCppTypename(mlir::Operation* Op,
-                                      mlir::Type T) const {
-    llvm::SmallString<32> Typename;
-    if (!schir::MappableToCpp::lookup(T, Typename))
-      return {};
-    std::string Canonical;
-    schir::SourceLocation Loc(mlir::OpaqueLoc
-        ::getUnderlyingLocationOrNull<
-          schir::SourceLocationEncoding*>(Op->getLoc()));
-    auto [SCResult, ErrorMsg] = WithSchirClang(
-      [&](schir::SchirClang SchirClang) {
-        Canonical = SchirClang.ParseType(Loc, Typename);
-      });
-    if (llvm::failed(SCResult))
-      return {};
-    return Canonical;
-  }
-};
+  return nullptr;
+}
 
 // Inline match that simplifies to the identity operation.
-struct InlineMatch : SelectOverloadPattern {
-  using SelectOverloadPattern::SelectOverloadPattern;
+struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
+  using Base::Base;
 
   llvm::LogicalResult matchAndRewrite(
       nbdl_spec::MatchOp Op, mlir::PatternRewriter& Rewriter) const override {
@@ -1391,7 +1398,10 @@ struct InlineMatch : SelectOverloadPattern {
         return Rewriter.notifyMatchFailure(Op, "store implements unit match");
     }
 
-    mlir::Region* Selected = selectOverload(Op, StoreAltT);
+    mlir::Region* Selected = selectOverload(Op, StoreAltT,
+      [&](llvm::StringRef Typename) {
+        return CanonicalizeCppTypename(Op.getLoc(), Typename);
+      });
     if (!Selected)
       return Rewriter.notifyMatchFailure(Op, "overload cannot be selected");
 
@@ -1442,8 +1452,8 @@ bool mayMutateRoot(mlir::Operation& Op,
 
 // Replace a match of a node with its overload for the alternative that an
 // enclosing overload of a match of the same node selected.
-struct FoldSelectedMatch : SelectOverloadPattern {
-  using SelectOverloadPattern::SelectOverloadPattern;
+struct FoldSelectedMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
+  using Base::Base;
 
   llvm::LogicalResult matchAndRewrite(
       nbdl_spec::MatchOp Op, mlir::PatternRewriter& Rewriter) const override {
@@ -1497,7 +1507,10 @@ struct FoldSelectedMatch : SelectOverloadPattern {
   llvm::LogicalResult fold(nbdl_spec::MatchOp Op, mlir::Value Arg,
                            mlir::Type AltT,
                            mlir::PatternRewriter& Rewriter) const {
-    mlir::Region* Selected = selectOverload(Op, AltT);
+    mlir::Region* Selected = selectOverload(Op, AltT,
+      [&](llvm::StringRef Typename) {
+        return CanonicalizeCppTypename(Op.getLoc(), Typename);
+      });
     if (!Selected || Selected->getNumArguments() != 1)
       return Rewriter.notifyMatchFailure(Op, "overload cannot be selected");
     Rewriter.inlineBlockBefore(&Selected->front(), Op, Arg);
@@ -1828,14 +1841,13 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
   mlir::AttrTypeReplacer Replacer;
   Replacer.addReplacement(
     [&](nbdl_spec::CppAliasType T) -> std::optional<mlir::Type> {
-      schir::SourceLocation Loc(mlir::OpaqueLoc
-          ::getUnderlyingLocationOrNull<
-            schir::SourceLocationEncoding*>(CurOp->getLoc()));
-      auto& [Mutex, Impl] = SCM;
-      std::lock_guard LG(Mutex);
-      schir::SchirClang SchirClang(Impl);
-      std::string Canonical = SchirClang.ParseType(Loc, T.getCppTypename());
-      if (SchirClang.HasError() || Canonical.empty()) {
+      std::string Canonical;
+      auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
+        [&](schir::SchirClang SchirClang) {
+          Canonical = canonicalizeCppTypename(SchirClang, CurOp->getLoc(),
+                                              T.getCppTypename());
+        });
+      if (llvm::failed(SCResult) || Canonical.empty()) {
         CurOp->emitError("clang type parsing failed for C++ typename: ")
           << T.getCppTypename();
         HasError = true;
@@ -1902,9 +1914,17 @@ public:
     if (SchirClangOpt &&
         llvm::failed(canonicalizeCppAliases(Op, *SchirClangOpt)))
       return llvm::failure();
+    // Fail if a pattern emits an error.
+    bool HasError = false;
+    mlir::ScopedDiagnosticHandler Handler(Op->getContext(),
+      [&](mlir::Diagnostic& D) {
+        if (D.getSeverity() == mlir::DiagnosticSeverity::Error)
+          HasError = true;
+        return mlir::failure();
+      });
     if (llvm::failed(mlir::applyPatternsGreedily(Op, Patterns)))
       return llvm::failure();
-    return llvm::success();
+    return llvm::failure(HasError);
   }
 
 };
@@ -1952,12 +1972,6 @@ void registerPasses() {
   registerLowerToLLVMPass();
   registerLowerToSPIRVPass();
   registerCAdapterPass();
-}
-
-llvm::LogicalResult canonicalizeCppTypes(mlir::Operation* Op,
-                            schir::SchirClangImpl* SchirClangImpl) {
-  SchirClangMutex SCM(SchirClangImpl);
-  return canonicalizeCppAliases(Op, SCM);
 }
 
 llvm::LogicalResult runFlattenPass(mlir::Operation* Op,

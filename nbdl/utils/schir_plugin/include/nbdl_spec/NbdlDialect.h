@@ -31,11 +31,6 @@ llvm::LogicalResult runInferencePasses(mlir::Operation* Op,
         schir::SchirClangImpl* SchirClangImpl,
         llvm::ArrayRef<std::string> Pipelines);
 
-// Replace each !nbdl.cpp_alias with the !nbdl.cpp type
-// of its canonical typename. (The flatten pass also does this.)
-llvm::LogicalResult canonicalizeCppTypes(mlir::Operation* Op,
-        schir::SchirClangImpl* SchirClangImpl);
-
 // Register passes that can be run via a pass pipeline string.
 void registerPasses();
 

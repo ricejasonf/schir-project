@@ -24,8 +24,7 @@
 #endif
 
 #ifdef TEST_RETURN_MISMATCH
-// expected-note@+7 {{type of return ('f32') does not match the type of a previous return ('i32')}}
-// expected-note@+5 {{unable to infer result type of function: ::bad_returns}}
+// expected-note@+6 {{type of return ('f32') does not match the type of a previous return ('i32')}}
 #pragma schir_scheme
 {
 (import (nbdl spec))

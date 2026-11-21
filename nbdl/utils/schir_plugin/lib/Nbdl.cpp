@@ -627,28 +627,6 @@ void nbdl_spec_is_dynamic_memref(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(schir::Bool(MemRefT && MemRefT.getNumDynamicDims() > 0));
 }
 
-// Replace each !nbdl.cpp_alias in an operation with the
-// !nbdl.cpp type of its canonical typename.
-// (canonicalize-cpp-types op schir-clang)
-void nbdl_canonicalize_cpp_types(schir::Context& C, schir::ValueRefs Args) {
-  if (Args.size() != 2)
-    return C.RaiseError("invalid arity");
-  mlir::Operation* Op = dyn_cast<mlir::Operation>(Args[0]);
-  if (!Op)
-    return C.RaiseError("expecting mlir.operation");
-  auto* Impl = schir::any_cast<schir::SchirClangImpl*>(Args[1]);
-  if (!Impl)
-    return C.RaiseError("expecting SchirClang object");
-
-  llvm::LogicalResult Result = mlir_helper::WithDiagnosticsHandler(
-    C, C.getLoc(),
-    [&] { return nbdl_spec::canonicalizeCppTypes(Op, Impl); },
-    "nbdl canonicalize C++ types failed");
-  if (llvm::failed(Result))
-    return;
-  C.Cont();
-}
-
 void nbdl_run_flatten_pass(schir::Context& C, schir::ValueRefs Args) {
   if (Args.empty() || Args.size() > 2)
     return C.RaiseError("invalid arity");

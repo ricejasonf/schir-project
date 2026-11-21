@@ -34,8 +34,6 @@
       (load-builtin "nbdl_run_flatten_pass"))
     (define nbdl_run_inference_passes
       (load-builtin "nbdl_run_inference_passes"))
-    (define nbdl_canonicalize_cpp_types
-      (load-builtin "nbdl_canonicalize_cpp_types"))
     (define define-struct-op?
       (load-builtin "nbdl_spec_is_define_struct"))
     (define nbdl_spec_type_to_cpp_type
@@ -274,9 +272,6 @@
                                (%filter-exports ShaderOps lower-op?)))
       (%finalize-exports CppOps define-struct-op?
                          (emit-cpp Module translate-cpp))
-      ;; Declarations are written with canonical C++ types
-      ;; to match the definitions.
-      (nbdl_canonicalize_cpp_types Module current-schir-clang)
       ;; Infer types and simplify operations.
       (run-inference-passes Module)
       (%finalize-exports CppOps %function-op?
