@@ -159,6 +159,18 @@ def Nbdl_Tuple : TypeDef<Nbdl_Dialect, "Tuple"> {
   let assemblyFormat = "`<` $types `>`";
 }
 
+def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant"> {
+  let mnemonic = "raw_variant";
+  let description = [{
+    Represent a raw value (not a store) that holds a value of one of
+    the distinct types in order.
+
+    For C++ targets, this maps to std::variant.
+  }];
+  let parameters = (ins ArrayRefParameter<"::mlir::Type">:$types);
+  let assemblyFormat = "`<` $types `>`";
+}
+
 def Nbdl_Closure : TypeDef<Nbdl_Dialect, "Closure"> {
   let mnemonic = "closure";
   let description = [{
@@ -511,6 +523,23 @@ def Nbdl_ReturnClosureOp : Nbdl_Op<"return_closure", [Pure]> {
   let results = (outs Nbdl_Closure:$result);
 }
 
+def Nbdl_ExtractOp : Nbdl_Op<"extract", [NoTerminator]> {
+  let description = [{
+    Get a raw value (not a store) from the body by calling a callback
+    which is the block argument of the body. Each visit on the callback
+    takes one argument and its result is !nbdl.unit.
+    The callback must not escape the body.
+
+    For C++ targets, the result is a variable of the result type that
+    each visit on the callback assigns.
+  }];
+
+  let arguments = (ins);
+  let results = (outs AnyType:$result);
+  let regions = (region SizedRegion<1>:$body);
+  let hasVerifier = 1;
+}
+
 def Nbdl_ContextOp : Nbdl_Op<"context", [Symbol]> {
   let description = [{
     Encapsulate a store object to serve as a root node in a state tree.
@@ -798,6 +827,8 @@ def Nbdl_LiftStoreOp : Nbdl_Op<"lift_store", [Pure]> {
   let description = [{
     Lift a value of any type that is not a store to a store
     with that type as its single alternative.
+    A !nbdl.raw_variant lifts to a store with its types as
+    the alternatives.
     This is the inverse of UnwrapOp and enables use of the
     value with Nbdl operations.
 

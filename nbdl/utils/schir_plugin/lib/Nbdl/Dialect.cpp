@@ -150,6 +150,22 @@ nbdl_spec::ReturnClosureOp nbdl_spec::getReturnClosure(mlir::Value V) {
     .getDefiningOp<nbdl_spec::ReturnClosureOp>();
 }
 
+nbdl_spec::ExtractOp nbdl_spec::getExtractOfCallback(mlir::Value V) {
+  auto Arg = llvm::dyn_cast<mlir::BlockArgument>(lookThroughClosureArg(V));
+  if (!Arg)
+    return nullptr;
+  return llvm::dyn_cast_or_null<ExtractOp>(Arg.getOwner()->getParentOp());
+}
+
+llvm::LogicalResult nbdl_spec::ExtractOp::verify() {
+  mlir::Block& Body = getBody().front();
+  if (Body.getNumArguments() != 1 ||
+      !llvm::isa<ClosureType>(Body.getArgument(0).getType()))
+    return emitOpError("expecting the callback of type !nbdl.closure "
+                       "as the only block argument");
+  return llvm::success();
+}
+
 // Look up the function in the parent module of a visit
 // if the callee is a function name.
 static mlir::Operation* lookupCalleeSymbol(nbdl_spec::VisitOp Op) {
@@ -266,6 +282,17 @@ llvm::LogicalResult nbdl_spec::StructNameOp::verify() {
   return mlir::success();
 }
 
+nbdl_spec::StoreType nbdl_spec::getLiftedStoreType(mlir::Type T) {
+  mlir::MLIRContext* Ctx = T.getContext();
+  llvm::SmallVector<mlir::TypeAttr, 4> Alts;
+  if (auto RVT = llvm::dyn_cast<RawVariantType>(T))
+    for (mlir::Type AltT : RVT.getTypes())
+      Alts.push_back(mlir::TypeAttr::get(AltT));
+  else
+    Alts.push_back(mlir::TypeAttr::get(T));
+  return StoreType::get(Ctx, Alts);
+}
+
 llvm::LogicalResult nbdl_spec::LiftStoreOp::verify() {
   mlir::Type ValueT = getValue().getType();
   if (llvm::isa<nbdl_spec::StoreType>(ValueT))
@@ -273,7 +300,7 @@ llvm::LogicalResult nbdl_spec::LiftStoreOp::verify() {
   // A placeholder value lifts to an unresolved store.
   auto ExpectedT = schir_common::isPlaceholder(ValueT)
     ? nbdl_spec::StoreType::get(getContext())
-    : nbdl_spec::StoreType::get(getContext(), mlir::TypeAttr::get(ValueT));
+    : getLiftedStoreType(ValueT);
   if (getResult().getType() != ExpectedT)
     return emitOpError("result type (") << getResult().getType()
       << ") should be " << ExpectedT;
@@ -287,6 +314,18 @@ static bool needsResolveT(mlir::Type T) {
     return true;
   auto ST = llvm::dyn_cast<nbdl_spec::StoreType>(T);
   return ST && ST.getAlts().empty();
+}
+
+mlir::Type nbdl_spec::getExtractedType(VisitOp Visit) {
+  if (Visit.getArgs().size() != 1)
+    return {};
+  mlir::Type T = Visit.getArgs().front().getType();
+  if (needsResolveT(T))
+    return {};
+  if (auto ST = llvm::dyn_cast<StoreType>(T))
+    return ST.getAlts().size() == 1 ? ST.getAlts().front().getValue()
+                                    : mlir::Type();
+  return T;
 }
 
 // Check that each value has the type of the corresponding

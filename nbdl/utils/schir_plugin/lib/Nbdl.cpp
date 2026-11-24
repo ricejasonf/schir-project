@@ -56,12 +56,31 @@ struct NbdlMappableToCpp : schir::MappableToCpp {
     // Map a tag to its tag type.
     else if (auto Tag = dyn_cast<nbdl_spec::TagType>(T))
       return getCppTypename(Tag.getType().getValue(), Result);
+    else if (auto RVT = dyn_cast<nbdl_spec::RawVariantType>(T))
+      return getVariantCppTypename(RVT, Result);
     // Map a placeholder to a forwarding reference
     // (ie a parameter of an abbreviated function template.)
     else if (isa<nbdl_spec::UnknownType>(T))
       OS << "auto&&";
     else
       return false;
+    return true;
+  }
+
+  // Map a nonempty raw variant to std::variant if every type maps.
+  static bool getVariantCppTypename(nbdl_spec::RawVariantType RVT,
+                                    llvm::SmallVectorImpl<char>& Result) {
+    if (RVT.getTypes().empty())
+      return false;
+    llvm::SmallString<128> Typename("::std::variant<");
+    llvm::ListSeparator Sep;
+    for (mlir::Type T : RVT.getTypes()) {
+      Typename += Sep;
+      if (!MappableToCpp::lookup(T, Typename))
+        return false;
+    }
+    Typename += '>';
+    Result.append(Typename.begin(), Typename.end());
     return true;
   }
 };

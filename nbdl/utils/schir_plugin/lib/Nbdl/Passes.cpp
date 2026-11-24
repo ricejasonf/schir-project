@@ -150,18 +150,21 @@ mlir::Type getSingleAlt(mlir::Value V) {
   return getSingleAltT(V.getType());
 }
 
-// Get the C++ typename of a C++ type or a store
-// with a single C++ alternative.
-llvm::StringRef getCppTypenameT(mlir::Type T) {
+// Get the C++ typename of a C++ type, a raw variant that maps to C++,
+// or a store with a single alternative of either.
+std::string getCppTypenameT(mlir::Type T) {
   if (auto ST = dyn_cast<nbdl_spec::StoreType>(T))
     T = getSingleAltT(ST);
   if (auto CT = dyn_cast_or_null<nbdl_spec::CppType>(T))
-    return CT.getCppTypename();
-  else
-    return {};
+    return CT.getCppTypename().str();
+  llvm::SmallString<64> Typename;
+  if (isa_and_nonnull<nbdl_spec::RawVariantType>(T) &&
+      schir::MappableToCpp::lookup(T, Typename))
+    return Typename.str().str();
+  return {};
 }
 
-llvm::StringRef getCppTypename(mlir::Value V) {
+std::string getCppTypename(mlir::Value V) {
   return getCppTypenameT(V.getType());
 }
 
@@ -250,7 +253,8 @@ bool isClosureType(mlir::Type T) {
 
 // Return true if the flatten pass may inline a visit.
 bool mayInlineVisit(nbdl_spec::VisitOp Op) {
-  if (Op.getSfinae() || Op.getValidCppCrossMap())
+  if (Op.getSfinae() || Op.getValidCppCrossMap() ||
+      nbdl_spec::getExtractOfCallback(Op.getFn()))
     return false;
   if (Op.lookupMatchFn() || isClosureType(Op.getFn().getType()))
     return true;
@@ -531,7 +535,7 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
       auto [SCResult, ErrorMsg] = WithSchirClang(
         [&](schir::SchirClang SchirClang) {
           for (auto [Arg, ParamT] : llvm::zip(Args, ParamTs)) {
-            llvm::StringRef CppTypeStr = getCppTypename(Arg);
+            std::string CppTypeStr = getCppTypename(Arg);
             if (CppTypeStr.empty()) {
               // This is an invalid case handled in isValidMapping.
               MappedTypeStrs.push_back(nullptr);
@@ -737,10 +741,9 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
         isa<nbdl_spec::StoreType>(Arg.getType()))
       return Arg;
     // Lift an unknown argument to an unresolved store.
-    mlir::MLIRContext* Ctx = Arg.getContext();
     auto LiftedT = needsResolve(Arg)
-      ? nbdl_spec::StoreType::get(Ctx)
-      : nbdl_spec::StoreType::get(Ctx, mlir::TypeAttr::get(Arg.getType()));
+      ? nbdl_spec::StoreType::get(Arg.getContext())
+      : nbdl_spec::getLiftedStoreType(Arg.getType());
     return nbdl_spec::LiftStoreOp::create(Rewriter, Arg.getLoc(),
                                           LiftedT, Arg);
   }
@@ -889,7 +892,8 @@ struct InferMatchIfThenArgType
       return Rewriter.notifyMatchFailure(Op, "cond type not resolved");
 
     // Implicitly unwrap a `sfinae_result`
-    llvm::StringRef CondTypeStr = getCppTypename(Cond);
+    std::string CondTypename = getCppTypename(Cond);
+    llvm::StringRef CondTypeStr = CondTypename;
     auto VOp = nbdl_spec::lookThroughLoopArgs(Cond)
                  .getDefiningOp<nbdl_spec::VisitOp>();
     if (VOp && VOp.getSfinae() && !CondTypeStr.empty()) {
@@ -932,11 +936,11 @@ struct InferMatchEachArgType
     mlir::Type ElementT;
     if (auto MRT = dyn_cast<mlir::MemRefType>(RangeT)) {
       ElementT = MRT.getElementType();
-    } else if (llvm::StringRef RangeTypeStr = getCppTypename(Range);
+    } else if (std::string RangeTypeStr = getCppTypename(Range);
                !RangeTypeStr.empty()) {
       std::string Typename;
-      std::string Expr = ("*::std::ranges::begin(::nbdl::detail::declval<" +
-                          RangeTypeStr + "&>())").str();
+      std::string Expr = "*::std::ranges::begin(::nbdl::detail::declval<" +
+                         RangeTypeStr + "&>())";
       schir::SourceLocation Loc(mlir::OpaqueLoc
           ::getUnderlyingLocationOrNull<
             schir::SourceLocationEncoding*>(Op.getLoc()));
@@ -977,9 +981,47 @@ struct InferLiftStoreType : mlir::OpRewritePattern<nbdl_spec::LiftStoreOp> {
     if (needsResolveT(ValueT))
       return Rewriter.notifyMatchFailure(Op, "value type not resolved");
 
-    auto NewStoreT = nbdl_spec::StoreType::get(Op.getContext(),
-                                               mlir::TypeAttr::get(ValueT));
+    auto NewStoreT = nbdl_spec::getLiftedStoreType(ValueT);
     Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewStoreT); });
+    return llvm::success();
+  }
+};
+
+// Infer the result type of an extract from the arguments of the visits
+// on its callback.
+struct InferExtractType : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
+  using mlir::OpRewritePattern<nbdl_spec::ExtractOp>::OpRewritePattern;
+
+  llvm::LogicalResult matchAndRewrite(
+      nbdl_spec::ExtractOp Op,
+      mlir::PatternRewriter& Rewriter) const override {
+    if (!needsResolve(Op.getResult()))
+      return Rewriter.notifyMatchFailure(Op, "type already resolved");
+
+    // Collect the distinct types in order of first call.
+    llvm::SmallVector<mlir::Type, 4> Types;
+    mlir::WalkResult Result = Op.getBody().walk([&](nbdl_spec::VisitOp Visit) {
+      if (nbdl_spec::getExtractOfCallback(Visit.getFn()) != Op)
+        return mlir::WalkResult::advance();
+      mlir::Type T = nbdl_spec::getExtractedType(Visit);
+      if (!T)
+        return mlir::WalkResult::interrupt();
+      if (!llvm::is_contained(Types, T))
+        Types.push_back(T);
+      return mlir::WalkResult::advance();
+    });
+    if (Result.wasInterrupted())
+      return Rewriter.notifyMatchFailure(Op, "argument is not resolved");
+
+    mlir::MLIRContext* Ctx = Op.getContext();
+    mlir::Type NewT;
+    if (Types.empty())
+      NewT = nbdl_spec::EmptyType::get(Ctx);
+    else if (Types.size() == 1)
+      NewT = Types.front();
+    else
+      NewT = nbdl_spec::RawVariantType::get(Ctx, Types);
+    Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewT); });
     return llvm::success();
   }
 };
@@ -1036,7 +1078,8 @@ struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
     if (auto StructT = dyn_cast_or_null<nbdl_spec::StructType>(
           getSingleAlt(Op.getState())))
       return inferStructGet(Op, StructT, Rewriter);
-    llvm::StringRef StoreTypeStr = getCppTypename(Op.getState());
+    std::string StoreTypename = getCppTypename(Op.getState());
+    llvm::StringRef StoreTypeStr = StoreTypename;
     if (StoreTypeStr.empty())
       return Rewriter.notifyMatchFailure(Op, "store is not a single C++ alt");
 
@@ -1049,7 +1092,8 @@ struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
                      .getDefiningOp<nbdl_spec::MemberNameOp>()) {
       Expr = (llvm::Twine(StoreExpr) + "." + MemberName.getName()).str();
     } else {
-      llvm::StringRef KeyTypeStr = getCppTypename(Op.getKey());
+      std::string KeyTypename = getCppTypename(Op.getKey());
+      llvm::StringRef KeyTypeStr = KeyTypename;
       if (KeyTypeStr.empty())
         return Rewriter.notifyMatchFailure(Op, "key is not a single C++ alt");
       Expr = ("::nbdl::get(" + llvm::Twine(StoreExpr) +
@@ -1384,7 +1428,7 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
       return Rewriter.notifyMatchFailure(Op, "store is not single alt");
 
     // Non-C++ types have no mechanism to implement match.
-    llvm::StringRef CppTypeStr = getCppTypename(Store);
+    std::string CppTypeStr = getCppTypename(Store);
     if (!CppTypeStr.empty()) {
       bool IsIdentity = false;
       schir::SourceLocation Loc(mlir::OpaqueLoc
@@ -1392,8 +1436,8 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
             schir::SourceLocationEncoding*>(Op.getLoc()));
       auto [SCResult, ErrorMsg] = WithSchirClang(
         [&](schir::SchirClang SchirClang) {
-          std::string Expr = ("!::nbdl::detail::HasMatchUnitImpl<" +
-                              CppTypeStr + ">").str();
+          std::string Expr = "!::nbdl::detail::HasMatchUnitImpl<" +
+                             CppTypeStr + ">";
           IsIdentity = SchirClang.ExprEvalBool(Loc, Expr);
         });
       if (llvm::failed(SCResult))
@@ -1887,6 +1931,7 @@ public:
     PS.add<InferMatchEachArgType>(SchirClangOpt.get(), Ctx);
     PS.add<InferMatchIfThenArgType>(Ctx);
     PS.add<InferLiftStoreType>(Ctx);
+    PS.add<InferExtractType>(Ctx);
     PS.add<InferGetType>(SchirClangOpt.get(), Ctx);
     PS.add<InferConstexprType>(SchirClangOpt.get(), Ctx);
     PS.add<InferMatchOverloadType>(SchirClangOpt.get(), Ctx);

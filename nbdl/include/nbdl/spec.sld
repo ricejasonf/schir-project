@@ -834,22 +834,32 @@
           (cons DefineStructOp %lowerable-struct-ops)))
       (make-named-struct (top-level-name Sym) DefineStructOp CppVisible))
 
+    ;; Create the member (Key Store KeyLoc) of a define-struct clause.
+    (define-syntax %struct-member-clause
+      (syntax-rules (member: init-args: value:)
+        ((%struct-member-clause (member: Key (value: Expr)))
+         (list Key (lift-store Expr) (syntax-source-loc Key)))
+        ((%struct-member-clause
+           (member: Key Typename (init-args: InitArg ...)))
+         (list Key
+               (store Typename (init-args: InitArg ...))
+               (syntax-source-loc Key)))))
+
     ;; Define a struct where each key is a member name.
+    ;; Construct each member from a typename with init-args, or lift it
+    ;; from the raw value of an expression with value:.
+    ;;   (member: Key Typename (init-args: InitArg ...))
+    ;;   (member: Key (value: Expr))
     (define-syntax define-struct
-      (syntax-rules (member: init-args:)
-        ((define-struct Name (Formals ...)
-            (member: KeyN TypenameN (init-args: InitArgsNN ...)) ...)
+      (syntax-rules ()
+        ((define-struct Name (Formals ...) MemberN ...)
          (define Name
            (make-struct
              (syntax-source-loc Name)
              'Name
              (length '(Formals ...))
              (lambda (Formals ...)
-               (list
-                 (list KeyN
-                       (store TypenameN (init-args: InitArgsNN ...))
-                       (syntax-source-loc KeyN))
-                 ...)))))))
+               (list (%struct-member-clause MemberN) ...)))))))
 
     ;; Denote the name of a store defined as top level operation
     ;; in the module.
@@ -1654,6 +1664,25 @@
                               (%top-level
                                 (lambda () Body1 BodyN ...)))))))))))
 
+    ;; Get a raw value from the body as an expr where Yield is bound to a
+    ;; callback that receives the value via visit. (see nbdl.extract)
+    (define-syntax extract
+      (syntax-rules ()
+        ((extract (Yield) Body1 BodyN ...)
+         (%expr
+           (syntax-source-loc Yield)
+           (lambda (Loc Fn)
+             (Fn (result
+                   (create-op
+                     "nbdl.extract"
+                     (loc: Loc)
+                     (operands:)
+                     (attributes:)
+                     (result-types: !nbdl.unknown)
+                     (region: "body" ((Yield : !nbdl.closure))
+                              (%top-level
+                                (lambda () Body1 BodyN ...)))))))))))
+
     ;; Define a normal function whose parameter and result types are
     ;; mlir types where string-likes are lifted to C++ types.
     ;; Use lift-store on a parameter to use it with Nbdl operations.
@@ -2010,6 +2039,7 @@
     declare-match-fn
     define-match-fn
     match-fn
+    extract
     define-fn
     lift-store
     get-parent

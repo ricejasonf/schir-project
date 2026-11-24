@@ -126,6 +126,18 @@ ClosureOp getClosure(mlir::Value V);
 // Get the ReturnClosureOp that defines V or null if there is none.
 ReturnClosureOp getReturnClosure(mlir::Value V);
 
+// Get the type of the store that lifts a value of type T where a
+// !nbdl.raw_variant lifts to a store of its types.
+StoreType getLiftedStoreType(mlir::Type T);
+
+// Get the ExtractOp whose callback V is or null if there is none.
+ExtractOp getExtractOfCallback(mlir::Value V);
+
+// Get the type that a visit on the callback of an extract passes
+// (unwrapping a store with a single alternative) or null if it is not
+// yet inferred or invalid.
+mlir::Type getExtractedType(VisitOp Visit);
+
 // Check that each visit on a function within its own body (ie a
 // recursive visit) is in tail position and that there is a base case.
 llvm::LogicalResult verifyRecursiveVisits(DefineMatchFnOp Fn);

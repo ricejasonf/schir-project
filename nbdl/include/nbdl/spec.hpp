@@ -11,6 +11,7 @@
 #include <nbdl/assign.hpp>
 #include <nbdl/concept/extras.hpp>
 #include <nbdl/ext/std/tuple_like.hpp>
+#include <nbdl/ext/std/variant.hpp>
 #include <nbdl/get.hpp>
 #include <nbdl/match.hpp>
 #include <nbdl/spec/mlir.hpp>
