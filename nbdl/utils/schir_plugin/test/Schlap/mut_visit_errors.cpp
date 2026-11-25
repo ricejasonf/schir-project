@@ -212,7 +212,7 @@ struct set_count {
      (lambda (I)
        (match-path Root (get-path I)
          (lambda (X) (visit Set (mut! Root)))
-         (lambda (X) noop))
+         noop)
        (visit Sink I)))
     (else => noop))
   (return))

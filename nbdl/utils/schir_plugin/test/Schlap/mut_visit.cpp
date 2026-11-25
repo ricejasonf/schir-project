@@ -115,7 +115,7 @@ struct sink {
      (lambda (I)
        (match-path Root (get-path I)
          (lambda (X) (visit Set (mut! Root)))
-         (lambda (X) noop))))
+         noop)))
     (else => noop))
   (return))
 

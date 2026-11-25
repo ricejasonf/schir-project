@@ -290,7 +290,7 @@ def Nbdl_GetOp : Nbdl_Op<"get", [
   }];
 }
 
-def Nbdl_MatchOp : Nbdl_Op<"match", [Terminator, NoTerminator,
+def Nbdl_MatchOp : Nbdl_Op<"match", [Terminator,
     DeclareOpInterfaceMethods<Nbdl_MatchLike>]> {
   let summary = "match";
   let description = [{
@@ -529,7 +529,7 @@ def Nbdl_ReturnClosureOp : Nbdl_Op<"return_closure", [Pure]> {
   let results = (outs Nbdl_Closure:$result);
 }
 
-def Nbdl_ExtractOp : Nbdl_Op<"extract", [NoTerminator]> {
+def Nbdl_ExtractOp : Nbdl_Op<"extract", []> {
   let description = [{
     Extract the value from the store passed as an argument to
     the provided callback (a block arg). If multiple types
