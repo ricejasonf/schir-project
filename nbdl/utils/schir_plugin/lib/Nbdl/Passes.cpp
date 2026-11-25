@@ -1119,6 +1119,56 @@ struct InferExtractType : OpRewriteSchirClang<nbdl_spec::ExtractOp> {
   }
 };
 
+// Get the visit on the callback of another extract that is the only use
+// of the extract and ends its block or null if there is none.
+nbdl_spec::VisitOp getInlineVisit(nbdl_spec::ExtractOp Op) {
+  if (isa<nbdl_spec::EmptyType>(Op.getResult().getType()) ||
+      !Op.getResult().hasOneUse())
+    return {};
+  mlir::Operation* User = *Op.getResult().user_begin();
+  if (auto Lift = dyn_cast<nbdl_spec::LiftStoreOp>(User)) {
+    if (!Lift.getResult().hasOneUse())
+      return {};
+    User = *Lift.getResult().user_begin();
+  }
+  auto Visit = dyn_cast<nbdl_spec::VisitOp>(User);
+  if (!Visit || Visit.getArgs().size() != 1 || Visit.getSfinae() ||
+      !nbdl_spec::getExtractOfCallback(Visit.getFn()) ||
+      !getTailDiscard(Visit) || Visit->getBlock() != Op->getBlock())
+    return {};
+  // Require that only pure ops come between the extract and the visit.
+  for (mlir::Operation* Between = Op->getNextNode(); Between != Visit;
+       Between = Between->getNextNode())
+    if (!mlir::isPure(Between))
+      return {};
+  return Visit;
+}
+
+// Replace an extract whose only use is a visit on the callback of another
+// extract, ending its block, with its body visiting that callback instead.
+struct InlineExtract : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
+  using mlir::OpRewritePattern<nbdl_spec::ExtractOp>::OpRewritePattern;
+
+  llvm::LogicalResult matchAndRewrite(
+      nbdl_spec::ExtractOp Op,
+      mlir::PatternRewriter& Rewriter) const override {
+    if (needsResolve(Op.getResult()))
+      return Rewriter.notifyMatchFailure(Op, "type is not resolved");
+    nbdl_spec::VisitOp Visit = getInlineVisit(Op);
+    if (!Visit)
+      return Rewriter.notifyMatchFailure(Op, "use is not a callback visit");
+
+    auto Lift = dyn_cast<nbdl_spec::LiftStoreOp>(*Op.getResult().user_begin());
+    Rewriter.inlineBlockBefore(&Op.getBody().front(), Visit, Visit.getFn());
+    Rewriter.eraseOp(getTailDiscard(Visit));
+    Rewriter.eraseOp(Visit);
+    if (Lift)
+      Rewriter.eraseOp(Lift);
+    Rewriter.eraseOp(Op);
+    return llvm::success();
+  }
+};
+
 // Replace a resolved extract with a construct of its result type and
 // a scope of its body where the callback is a closure that assigns
 // the matched alternative of its argument to the constructed value.
@@ -1130,6 +1180,14 @@ struct FlattenExtract : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
       mlir::PatternRewriter& Rewriter) const override {
     if (needsResolve(Op.getResult()))
       return Rewriter.notifyMatchFailure(Op, "type is not resolved");
+    // Wait for the nested extracts that inline into this one.
+    mlir::WalkResult Nested = Op.getBody().walk([&](nbdl_spec::ExtractOp E) {
+      nbdl_spec::VisitOp Visit = getInlineVisit(E);
+      return Visit && nbdl_spec::getExtractOfCallback(Visit.getFn()) == Op
+        ? mlir::WalkResult::interrupt() : mlir::WalkResult::advance();
+    });
+    if (Nested.wasInterrupted())
+      return Rewriter.notifyMatchFailure(Op, "nested extract is not inlined");
 
     mlir::MLIRContext* Ctx = Op.getContext();
     mlir::Location Loc = Op.getLoc();
@@ -2094,6 +2152,7 @@ public:
     PS.add<InferMatchIfThenArgType>(Ctx);
     PS.add<InferLiftStoreType>(SchirClangOpt.get(), Ctx);
     PS.add<InferExtractType>(SchirClangOpt.get(), Ctx);
+    PS.add<InlineExtract>(Ctx, mlir::PatternBenefit(2));
     PS.add<FlattenExtract>(Ctx);
     PS.add<InferGetType>(SchirClangOpt.get(), Ctx);
     PS.add<InferConstexprType>(SchirClangOpt.get(), Ctx);

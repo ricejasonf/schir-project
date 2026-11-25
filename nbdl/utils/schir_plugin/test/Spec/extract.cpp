@@ -119,14 +119,15 @@ inline int dec(int N) { return N - 1; }
 (define-fn extract_recursive ((I : 'int)) -> (!nbdl.unknown)
   (return (extract (yield) (visit count_down yield I))))
 
-; // Extract the value of a nested extract.
+; // Inline a nested extract into the outer one.
 ; // CHECK-LABEL: func.func @"::foo::extract_nested"
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 ; // CHECK: %[[OUTER:[0-9]+]] = "nbdl.construct"() : () -> !nbdl.cpp<"int">
-; // CHECK: %[[INNER:[0-9]+]] = "nbdl.construct"() : () -> !nbdl.cpp<"int">
-; // CHECK: "nbdl.assign"(%[[INNER]],
-; // CHECK: %[[LIFTED:[0-9]+]] = "nbdl.lift_store"(%[[INNER]])
+; // CHECK-NOT: "nbdl.construct"
+; // CHECK: %[[LIFTED:[0-9]+]] = "nbdl.lift_store"(%arg0)
 ; // CHECK: "nbdl.assign"(%[[OUTER]], %[[LIFTED]])
+; // CHECK-NOT: "nbdl.construct"
+; // CHECK: "nbdl.return"(%[[OUTER]])
 (define-fn extract_nested ((I : 'int)) -> (!nbdl.unknown)
   (return (extract (outer)
             (visit outer (extract (inner) (visit inner I))))))
@@ -134,6 +135,9 @@ inline int dec(int N) { return N - 1; }
 ; // Extract the variant of a nested extract.
 ; // CHECK-LABEL: func.func @"::foo::extract_nested_variant"
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
+; // CHECK: "nbdl.construct"
+; // CHECK-NOT: "nbdl.construct"
+; // CHECK: "nbdl.return"
 (define-fn extract_nested_variant ((B : 'int) (I : 'int) (F : 'float))
     -> (!nbdl.unknown)
   (return (extract (outer)
@@ -144,6 +148,9 @@ inline int dec(int N) { return N - 1; }
 ; // CHECK-LABEL: func.func @"::foo::extract_flattened"
 ; // CHECK-SAME: -> !nbdl.raw_variant<
 ; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"double">>
+; // CHECK: "nbdl.construct"
+; // CHECK-NOT: "nbdl.construct"
+; // CHECK: "nbdl.return"
 (define-fn extract_flattened ((B : 'int) (C : 'int) (I : 'int)
                                        (F : 'float) (D : 'double))
     -> (!nbdl.unknown)
@@ -157,6 +164,9 @@ inline int dec(int N) { return N - 1; }
 ; // CHECK-LABEL: func.func @"::foo::extract_store_alts"
 ; // CHECK-SAME: -> !nbdl.raw_variant<
 ; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"double">>
+; // CHECK: "nbdl.construct"
+; // CHECK-NOT: "nbdl.construct"
+; // CHECK: "nbdl.return"
 (define-fn extract_store_alts ((B : 'int) (C : 'int) (I : 'int)
                                (F : 'float) (D : 'double))
     -> (!nbdl.unknown)
@@ -242,6 +252,18 @@ inline int dec(int N) { return N - 1; }
 ; // CHECK: "nbdl.construct"() : () -> !nbdl.empty
 (define-fn extract_none ((Sink : 'foo::kind_sink)) -> (!nbdl.unknown)
   (return (extract (yield) (visit Sink 1))))
+
+; // Keep a nested extract of the empty type as an alternative.
+; // CHECK-LABEL: func.func @extract_nested_none
+; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.empty, !nbdl.cpp<"int">>
+; // CHECK: "nbdl.construct"() : () -> !nbdl.raw_variant
+; // CHECK: "nbdl.construct"() : () -> !nbdl.empty
+(define-fn extract_nested_none ((Sink : 'foo::kind_sink) (B : 'int)
+                                (I : 'int)) -> (!nbdl.unknown)
+  (return (extract (outer)
+            (match-if B
+              (visit outer (extract (inner) (visit Sink 1)))
+              (visit outer I)))))
 
 ; // Define a struct member whose type is inferred from an extract.
 ; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "holder_s"}>
