@@ -2127,8 +2127,9 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
       llvm::SmallVector<mlir::Type, 4> CanonicalAlts;
       for (mlir::TypeAttr Alt : T.getAlts())
         CanonicalAlts.push_back(Replacer.replace(Alt.getValue()));
+      // Keep the store unchanged on error.
       if (HasError)
-        return std::nullopt;
+        return std::make_pair(mlir::Type(T), mlir::WalkResult::skip());
       llvm::SmallVector<mlir::Type, 4> Alts;
       std::string Error;
       if (llvm::any_of(CanonicalAlts, nbdl_spec::isStdVariantType)) {
@@ -2146,7 +2147,7 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
       if (!Error.empty()) {
         CurOp->emitError("clang variant probe failed: ") << Error;
         HasError = true;
-        return std::nullopt;
+        return std::make_pair(mlir::Type(T), mlir::WalkResult::skip());
       }
       return std::make_pair(getStoreType(T.getContext(), Alts),
                             mlir::WalkResult::skip());
