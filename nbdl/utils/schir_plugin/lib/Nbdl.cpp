@@ -67,12 +67,12 @@ struct NbdlMappableToCpp : schir::MappableToCpp {
     return true;
   }
 
-  // Map a nonempty raw variant to std::variant if every type maps.
+  // Map a nonempty raw variant to ::nbdl::raw_variant if every type maps.
   static bool getVariantCppTypename(nbdl_spec::RawVariantType RVT,
                                     llvm::SmallVectorImpl<char>& Result) {
     if (RVT.getTypes().empty())
       return false;
-    llvm::SmallString<128> Typename("::std::variant<");
+    llvm::SmallString<128> Typename("::nbdl::raw_variant<");
     llvm::ListSeparator Sep;
     for (mlir::Type T : RVT.getTypes()) {
       Typename += Sep;
@@ -529,7 +529,7 @@ void nbdl_spec_create_store_type(schir::Context& C, schir::ValueRefs Args) {
     if (!Type)
       return C.RaiseError("expecting a mlir.type: {}", Arg);
     HasPlaceholder |= schir_common::isPlaceholder(Type) ||
-                      nbdl_spec::isStdVariantType(Type);
+                      nbdl_spec::isRawVariantCppType(Type);
     if (auto RVT = llvm::dyn_cast<nbdl_spec::RawVariantType>(Type))
       for (mlir::Type AltT : RVT.getTypes())
         TypeAttrs.push_back(mlir::TypeAttr::get(AltT));
@@ -537,7 +537,7 @@ void nbdl_spec_create_store_type(schir::Context& C, schir::ValueRefs Args) {
       TypeAttrs.push_back(mlir::TypeAttr::get(Type));
   }
   // Leave the store unresolved until every type and the alternatives
-  // of each std::variant are inferred.
+  // of each ::nbdl::raw_variant are inferred.
   if (HasPlaceholder)
     TypeAttrs.clear();
 

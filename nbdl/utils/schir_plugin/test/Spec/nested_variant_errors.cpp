@@ -37,20 +37,36 @@
 (type "!nbdl.raw_variant<i32, i32>")
 }
 
-// Reject a store with a std::variant as an alternative.
-// CHECK: error: !nbdl.store cannot have a std::variant as an alternative: '!nbdl.cpp<"std::variant<int, float>">'
+// Reject a store with a ::nbdl::raw_variant as an alternative.
+// CHECK: error: !nbdl.store cannot have a ::nbdl::raw_variant as an alternative: '!nbdl.cpp<"nbdl::raw_variant<int, float>">'
 // CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
 #pragma schir_scheme
 {
 (import (nbdl spec) (only (schir mlir) type))
-(type "!nbdl.store<!nbdl.cpp<\"std::variant<int, float>\">>")
+(type "!nbdl.store<!nbdl.cpp<\"nbdl::raw_variant<int, float>\">>")
 }
 
-// Reject a raw variant with a std::variant as an alternative.
-// CHECK: error: !nbdl.raw_variant cannot have a std::variant as an alternative: '!nbdl.cpp<"std::variant<int, float>">'
+// Reject a raw variant with a ::nbdl::raw_variant as an alternative.
+// CHECK: error: !nbdl.raw_variant cannot have a ::nbdl::raw_variant as an alternative: '!nbdl.cpp<"nbdl::raw_variant<int, float>">'
 // CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
 #pragma schir_scheme
 {
 (import (nbdl spec) (only (schir mlir) type))
-(type "!nbdl.raw_variant<!nbdl.cpp<\"std::variant<int, float>\">, i64>")
+(type "!nbdl.raw_variant<!nbdl.cpp<\"nbdl::raw_variant<int, float>\">, i64>")
+}
+
+// Reject lifting a ::nbdl::raw_variant with a single alternative.
+using single_raw_variant_t =
+    nbdl::raw_variant<int, nbdl::raw_variant<int>>;
+
+// CHECK: error: (schir_scheme) nbdl inference passes failed
+// CHECK: nested_variant_errors.cpp:[[@LINE+5]]:22: note: (schir_scheme) clang variant probe failed: a ::nbdl::raw_variant needs at least two distinct alternatives
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(define-fn single_raw_variant ((V : 'single_raw_variant_t)) -> ()
+  (match (lift-store V)
+    (else => (lambda (X) (return))))
+  (return))
+(finalize-module)
 }

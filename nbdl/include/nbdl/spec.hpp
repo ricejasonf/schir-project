@@ -10,6 +10,7 @@
 // FIXME nbdl::assign probably does not need its own file.
 #include <nbdl/assign.hpp>
 #include <nbdl/concept/extras.hpp>
+#include <nbdl/raw_variant.hpp>
 #include <nbdl/ext/std/tuple_like.hpp>
 #include <nbdl/ext/std/variant.hpp>
 #include <nbdl/get.hpp>

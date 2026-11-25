@@ -81,7 +81,7 @@ std::string getUniqueProbeName() {
 }
 
 // Add T to Alts once, adding each alternative of a !nbdl.raw_variant
-// or a std::variant instead.
+// or a ::nbdl::raw_variant instead.
 void addFlatAlts(schir::SchirClang& SchirClang, schir::SourceLocation Loc,
                  mlir::Type T, llvm::SmallVectorImpl<mlir::Type>& Alts) {
   if (auto RVT = dyn_cast<nbdl_spec::RawVariantType>(T)) {
@@ -89,25 +89,33 @@ void addFlatAlts(schir::SchirClang& SchirClang, schir::SourceLocation Loc,
       addFlatAlts(SchirClang, Loc, AltT, Alts);
     return;
   }
-  if (!nbdl_spec::isStdVariantType(T)) {
+  if (!nbdl_spec::isRawVariantCppType(T)) {
     if (!llvm::is_contained(Alts, T))
       Alts.push_back(T);
     return;
   }
   std::string ProbeName = getUniqueProbeName();
-  std::string Expr = "[]<typename ...T>(::std::variant<T...>*) -> void { "
+  std::string Expr = "[]<typename ...T>(::nbdl::raw_variant<T...>*) -> void { "
                      "(void)" + ProbeName + "<T...>(); }(static_cast<" +
                      cast<nbdl_spec::CppType>(T).getCppTypename().str() +
                      "*>(nullptr))";
   llvm::SmallVector<std::vector<std::string>, 1> Results;
   SchirClang.TemplateProbe(Results, Loc, ProbeName, Expr);
+  llvm::SmallVector<mlir::Type, 4> VariantAlts;
   for (std::vector<std::string>& Result : Results)
     for (std::string& Alt : Result) {
       if (SchirClang.HasError())
         return;
       addFlatAlts(SchirClang, Loc,
-                  nbdl_spec::CppType::get(T.getContext(), Alt), Alts);
+                  nbdl_spec::CppType::get(T.getContext(), Alt), VariantAlts);
     }
+  // Reject a variant whose flat alternatives are a single type.
+  if (!SchirClang.HasError() && VariantAlts.size() < 2)
+    return SchirClang.SetError(
+        "a ::nbdl::raw_variant needs at least two distinct alternatives");
+  for (mlir::Type AltT : VariantAlts)
+    if (!llvm::is_contained(Alts, AltT))
+      Alts.push_back(AltT);
 }
 
 // Get the store with the alternatives Alts.
@@ -144,7 +152,7 @@ protected:
   // an error at Op on failure.
   llvm::LogicalResult addFlatAlts(mlir::Operation* Op, mlir::Type T,
                           llvm::SmallVectorImpl<mlir::Type>& Alts) const {
-    if (!nbdl_spec::isStdVariantType(T)) {
+    if (!nbdl_spec::isRawVariantCppType(T)) {
       schir::SchirClang NoClang;
       ::addFlatAlts(NoClang, {}, T, Alts);
       return llvm::success();
@@ -1061,7 +1069,7 @@ struct InferLiftStoreType : OpRewriteSchirClang<nbdl_spec::LiftStoreOp> {
     if (needsResolveT(ValueT))
       return Rewriter.notifyMatchFailure(Op, "value type not resolved");
 
-    auto NewStoreT = nbdl_spec::isStdVariantType(ValueT)
+    auto NewStoreT = nbdl_spec::isRawVariantCppType(ValueT)
       ? getFlatStoreType(Op, ValueT)
       : nbdl_spec::getLiftedStoreType(ValueT);
     if (!NewStoreT)
@@ -2132,7 +2140,7 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
         return std::make_pair(mlir::Type(T), mlir::WalkResult::skip());
       llvm::SmallVector<mlir::Type, 4> Alts;
       std::string Error;
-      if (llvm::any_of(CanonicalAlts, nbdl_spec::isStdVariantType)) {
+      if (llvm::any_of(CanonicalAlts, nbdl_spec::isRawVariantCppType)) {
         auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
           [&](schir::SchirClang& SchirClang) {
             for (mlir::Type AltT : CanonicalAlts)

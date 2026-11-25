@@ -170,7 +170,7 @@ def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant"> {
     the distinct types in order. A type is never a !nbdl.raw_variant
     since its types would be alternatives of this one.
 
-    For C++ targets, this maps to std::variant.
+    For C++ targets, this maps to ::nbdl::raw_variant.
   }];
   let parameters = (ins ArrayRefParameter<"::mlir::Type">:$types);
   let assemblyFormat = "`<` $types `>`";

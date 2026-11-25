@@ -29,6 +29,7 @@ struct kind_sink {
 };
 
 using nested_t = std::variant<std::variant<int, float>, double>;
+using raw_two_t = nbdl::raw_variant<int, float>;
 
 // Hold a nested std::variant as a member.
 struct nested_holder {
@@ -60,7 +61,8 @@ inline int dec(int N) { return N - 1; }
             match_flattened_else
             match_cpp_variant
             match_cpp_variant_member
-            extract_cpp_variant)
+            extract_cpp_variant
+            extract_raw_variant)
 
 ; // Extract a value of a single type.
 ; // CHECK-LABEL: func.func @"::foo::extract_one"
@@ -214,11 +216,11 @@ inline int dec(int N) { return N - 1; }
     (else => (lambda (V) (visit Sink V))))
   (return))
 
-; // Lift a nested std::variant to a store of the flat alternatives.
+; // Lift a nested std::variant to a store of the variant itself.
 ; // CHECK-LABEL: func.func @"::foo::match_cpp_variant"
 ; // CHECK: "nbdl.lift_store"
-; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
-; // CHECK-SAME: !nbdl.cpp<"double">>
+; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"std::variant<std::variant<int,
+; // CHECK-SAME: float>, double>">>
 (define-fn match_cpp_variant ((Sink : 'foo::kind_sink) (V : 'foo::nested_t))
     -> ()
   (match (lift-store V)
@@ -227,23 +229,32 @@ inline int dec(int N) { return N - 1; }
     ('double => (lambda (X) (visit Sink X))))
   (return))
 
-; // Get a nested std::variant member as a store of the flat alternatives.
+; // Get a nested std::variant member as a store of the variant itself.
 ; // CHECK-LABEL: func.func @"::foo::match_cpp_variant_member"
 ; // CHECK: "nbdl.get"
-; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
-; // CHECK-SAME: !nbdl.cpp<"double">>
+; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"std::variant<std::variant<int,
+; // CHECK-SAME: float>, double>">>
 (define-fn match_cpp_variant_member ((Sink : 'foo::kind_sink)
                                      (H : 'foo::nested_holder)) -> ()
   (match (get (lift-store H) '.v)
     (else => (lambda (X) (visit Sink X))))
   (return))
 
-; // Extract the flat alternatives of a nested std::variant with another type.
+; // Extract a nested std::variant as an alternative with another type.
 ; // CHECK-LABEL: func.func @"::foo::extract_cpp_variant"
 ; // CHECK-SAME: -> !nbdl.raw_variant<
-; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"double">,
+; // CHECK-SAME: !nbdl.cpp<"std::variant<std::variant<int, float>, double>">,
 ; // CHECK-SAME: !nbdl.cpp<"char">>
 (define-fn extract_cpp_variant ((B : 'int) (V : 'foo::nested_t) (C : 'char))
+    -> (!nbdl.unknown)
+  (return (extract (yield)
+            (match-if B (visit yield V) (visit yield C)))))
+
+; // Extract the flat alternatives of a C++ raw variant with another type.
+; // CHECK-LABEL: func.func @"::foo::extract_raw_variant"
+; // CHECK-SAME: -> !nbdl.raw_variant<
+; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"char">>
+(define-fn extract_raw_variant ((B : 'int) (V : 'foo::raw_two_t) (C : 'char))
     -> (!nbdl.unknown)
   (return (extract (yield)
             (match-if B (visit yield V) (visit yield C)))))
@@ -320,13 +331,17 @@ int main() {
   Nested = foo::extract_nested_block(false, 1, 2.0);
   SCHIR_ASSERT(std::get<double>(Nested) == 2.0);
 
-  std::variant<int, float, double, char> Four = foo::extract_cpp_variant(
-      true, foo::nested_t(std::variant<int, float>(2.0f)), 'c');
-  SCHIR_ASSERT(std::get<float>(Four) == 2.0f);
-  Four = foo::extract_cpp_variant(true, foo::nested_t(3.0), 'c');
-  SCHIR_ASSERT(std::get<double>(Four) == 3.0);
-  Four = foo::extract_cpp_variant(false, foo::nested_t(3.0), 'c');
-  SCHIR_ASSERT(std::get<char>(Four) == 'c');
+  std::variant<foo::nested_t, char> NestedOrChar = foo::extract_cpp_variant(
+      true, foo::nested_t(3.0), 'c');
+  SCHIR_ASSERT(std::get<double>(std::get<foo::nested_t>(NestedOrChar)) == 3.0);
+  NestedOrChar = foo::extract_cpp_variant(false, foo::nested_t(3.0), 'c');
+  SCHIR_ASSERT(std::get<char>(NestedOrChar) == 'c');
+
+  std::variant<int, float, char> Flat = foo::extract_raw_variant(
+      true, foo::raw_two_t(2.0f), 'c');
+  SCHIR_ASSERT(std::get<float>(Flat) == 2.0f);
+  Flat = foo::extract_raw_variant(false, foo::raw_two_t(2.0f), 'c');
+  SCHIR_ASSERT(std::get<char>(Flat) == 'c');
 
   Two = foo::extract_nested_variant(true, 1, 2.0f);
   SCHIR_ASSERT(std::get<int>(Two) == 1);

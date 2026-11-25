@@ -320,13 +320,13 @@ llvm::LogicalResult nbdl_spec::StructNameOp::verify() {
   return mlir::success();
 }
 
-bool nbdl_spec::isStdVariantType(mlir::Type T) {
+bool nbdl_spec::isRawVariantCppType(mlir::Type T) {
   auto CT = llvm::dyn_cast<CppType>(T);
   if (!CT)
     return false;
   llvm::StringRef Name = CT.getCppTypename();
   Name.consume_front("::");
-  return Name.starts_with("std::variant<");
+  return Name.starts_with("nbdl::raw_variant<");
 }
 
 // Check that T is not a variant as an alternative of Owner.
@@ -336,9 +336,9 @@ static llvm::LogicalResult verifyFlatAlt(
   if (llvm::isa<nbdl_spec::RawVariantType>(T))
     return EmitError() << Owner
       << " cannot have a !nbdl.raw_variant as an alternative: " << T;
-  if (nbdl_spec::isStdVariantType(T))
+  if (nbdl_spec::isRawVariantCppType(T))
     return EmitError() << Owner
-      << " cannot have a std::variant as an alternative: " << T;
+      << " cannot have a ::nbdl::raw_variant as an alternative: " << T;
   return llvm::success();
 }
 
@@ -365,7 +365,7 @@ llvm::LogicalResult nbdl_spec::RawVariantType::verify(
 
 nbdl_spec::StoreType nbdl_spec::getLiftedStoreType(mlir::Type T) {
   mlir::MLIRContext* Ctx = T.getContext();
-  if (isStdVariantType(T))
+  if (isRawVariantCppType(T))
     return StoreType::get(Ctx);
   llvm::SmallVector<mlir::TypeAttr, 4> Alts;
   if (auto RVT = llvm::dyn_cast<RawVariantType>(T))
@@ -380,8 +380,8 @@ llvm::LogicalResult nbdl_spec::LiftStoreOp::verify() {
   mlir::Type ValueT = getValue().getType();
   if (llvm::isa<nbdl_spec::StoreType>(ValueT))
     return emitOpError("cannot lift a value that is already a store");
-  // Accept any store as the lift of a std::variant.
-  if (isStdVariantType(ValueT))
+  // Accept any store as the lift of a ::nbdl::raw_variant.
+  if (isRawVariantCppType(ValueT))
     return llvm::success();
   // A placeholder value lifts to an unresolved store.
   auto ExpectedT = schir_common::isPlaceholder(ValueT)
