@@ -525,13 +525,9 @@ def Nbdl_ReturnClosureOp : Nbdl_Op<"return_closure", [Pure]> {
 
 def Nbdl_ExtractOp : Nbdl_Op<"extract", [NoTerminator]> {
   let description = [{
-    Get a raw value (not a store) from the body by calling a callback
-    which is the block argument of the body. Each visit on the callback
-    takes one argument and its result is !nbdl.unit.
-    The callback must not escape the body.
-
-    For C++ targets, the result is a variable of the result type that
-    each visit on the callback assigns.
+    Extract the value from the store passed as an argument to
+    the provided callback (a block arg). If multiple types
+    are yielded, then the result is a raw variant of those types.
   }];
 
   let arguments = (ins);
@@ -692,7 +688,7 @@ def Nbdl_VisitOp : Nbdl_Op<"visit", []> {
   }];
 }
 
-def Nbdl_AssignOp : Nbdl_Op<"assign", []> {
+def Nbdl_AssignOp : Nbdl_Op<"assign", [Terminator]> {
   let description = [{
     Assign the object of src to the object of dest
     invalidating the children of both.

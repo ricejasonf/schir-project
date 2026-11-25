@@ -274,7 +274,7 @@ struct set_count {
 ; // Report a use of a value read from the source of an assign after the
 ; // assign.
 ; // SRC: mut_visit_errors.cpp:[[@LINE+16]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::assign_src
-; // SRC: [[@LINE+10]]:{{[0-9]+}}: note: (schir_scheme) invariant use of v8 by nbdl.visit #16 is violated after 17 steps
+; // SRC: [[@LINE+10]]:{{[0-9]+}}: note: (schir_scheme) invariant use of v8 by nbdl.visit #14 is violated after 15 steps
 ; // SRC: [[@LINE+3]]:{{[0-9]+}}: note: (schir_scheme) initial state: invalid = {}, pc = 0
 ; // SRC: [[@LINE+4]]:{{[0-9]+}}: note: (schir_scheme) step 7, nbdl.match #6 region 1 defines v8: invalid = {}, pc = 8
 ; // SRC: [[@LINE+6]]:{{[0-9]+}}: note: (schir_scheme) step 14, nbdl.assign #13 mutates v12: invalid = {v6, v8}, pc = 15

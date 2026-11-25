@@ -1336,8 +1336,7 @@
                      (loc: Loc)
                      (operands: Results)
                      (attributes:)
-                     (result-types:))
-          (build-discard-unit Loc)))
+                     (result-types:))))
       (%make-discard Loc))
 
     ;; Assign the object of Src to the object of Dest, invalidating every

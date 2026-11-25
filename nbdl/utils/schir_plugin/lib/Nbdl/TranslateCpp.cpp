@@ -500,7 +500,6 @@ class FuncWriter : public NbdlSpecWriter<FuncWriter> {
     else if (isa<LiftStoreOp>(Op))    return Visit(cast<LiftStoreOp>(Op));
     else if (isa<StoreComposeOp>(Op)) return Visit(cast<StoreComposeOp>(Op));
     else if (isa<ConstructOp>(Op))    return Visit(cast<ConstructOp>(Op));
-    else if (isa<ExtractOp>(Op))      return Visit(cast<ExtractOp>(Op));
     else if (isa<ScopeOp>(Op))
       return VisitRegion(cast<ScopeOp>(Op).getBody());
     else if (isa<ConstexprOp, LiteralOp, TagOp>(Op)) return;
@@ -708,8 +707,6 @@ class FuncWriter : public NbdlSpecWriter<FuncWriter> {
   }
 
   void Visit(VisitOp Op) {
-    if (ExtractOp Extract = getExtractOfCallback(Op.getFn()))
-      return WriteExtractAssign(Op, Extract);
     if (!isa<nbdl_spec::UnitType>(Op.getResult().getType())) {
       // Bind the result to a reference variable on the stack.
       OS << "auto&& "
@@ -784,31 +781,6 @@ class FuncWriter : public NbdlSpecWriter<FuncWriter> {
             WriteVisitArg(Op, Index);
           }, ", ");
     OS << ")";
-  }
-
-  // Declare the variable of the result of an extract and write its body
-  // in a compound statement.
-  //  T extract_0;
-  //  { ... extract_0 = arg_1; ... }
-  void Visit(ExtractOp Op) {
-    WriteCppTypename(Op, Op.getResult().getType());
-    OS << ' ' << SetLocalVarName(Op.getResult(), "extract_") << ";\n{\n";
-    {
-      ValueMapScope Scope(ValueMap);
-      VisitRegion(Op.getBody());
-    }
-    OS << "}\n";
-  }
-
-  // Assign the argument of a visit on the callback of an extract
-  // to the variable of its result.
-  void WriteExtractAssign(VisitOp Op, ExtractOp Extract) {
-    if (Op.getArgs().size() != 1)
-      return SetError("visit on an extract callback takes one argument", Op);
-    PrintLocalVal(Extract.getResult());
-    OS << " = ";
-    WriteExpr(Op.getArgs().front());
-    OS << ";\n";
   }
 
   // Write an assign from a temporary of the forwarded source.

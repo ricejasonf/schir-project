@@ -178,7 +178,7 @@ struct sink {
 ; // CHECK-NEXT: (use_mutated 15)
 ; // CHECK-NEXT: (sibling 17)
 ; // CHECK-NEXT: (child_stable 22)
-; // CHECK-NEXT: (assign_sibling 25)
+; // CHECK-NEXT: (assign_sibling 23)
 (for-each
   (lambda (Name Fn)
     (write (list Name (check-mut-visits Fn)))

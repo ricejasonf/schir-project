@@ -253,8 +253,7 @@ bool isClosureType(mlir::Type T) {
 
 // Return true if the flatten pass may inline a visit.
 bool mayInlineVisit(nbdl_spec::VisitOp Op) {
-  if (Op.getSfinae() || Op.getValidCppCrossMap() ||
-      nbdl_spec::getExtractOfCallback(Op.getFn()))
+  if (Op.getSfinae() || Op.getValidCppCrossMap())
     return false;
   if (Op.lookupMatchFn() || isClosureType(Op.getFn().getType()))
     return true;
@@ -1022,6 +1021,41 @@ struct InferExtractType : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
     else
       NewT = nbdl_spec::RawVariantType::get(Ctx, Types);
     Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewT); });
+    return llvm::success();
+  }
+};
+
+// Replace a resolved extract with a construct of its result type and
+// a scope of its body where the callback is a closure that assigns
+// its argument to the constructed value.
+struct FlattenExtract : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
+  using mlir::OpRewritePattern<nbdl_spec::ExtractOp>::OpRewritePattern;
+
+  llvm::LogicalResult matchAndRewrite(
+      nbdl_spec::ExtractOp Op,
+      mlir::PatternRewriter& Rewriter) const override {
+    if (needsResolve(Op.getResult()))
+      return Rewriter.notifyMatchFailure(Op, "type is not resolved");
+
+    mlir::MLIRContext* Ctx = Op.getContext();
+    mlir::Location Loc = Op.getLoc();
+    auto Construct = nbdl_spec::ConstructOp::create(
+        Rewriter, Loc, Op.getResult().getType(), mlir::ValueRange{});
+    auto Closure = nbdl_spec::ClosureOp::create(
+        Rewriter, Loc, nbdl_spec::ClosureType::get(Ctx));
+    mlir::Block* ClosureBody = Rewriter.createBlock(
+        &Closure.getBody(), {}, {nbdl_spec::StoreType::get(Ctx)}, {Loc});
+    nbdl_spec::AssignOp::create(Rewriter, Loc, Construct.getResult(),
+                                ClosureBody->getArgument(0));
+
+    Rewriter.setInsertionPoint(Op);
+    auto Scope = nbdl_spec::ScopeOp::create(
+        Rewriter, Loc, std::make_unique<mlir::Region>());
+    mlir::Block* ScopeBody = Rewriter.createBlock(&Scope.getBody());
+    Rewriter.moveOpBefore(Closure, ScopeBody, ScopeBody->end());
+    Rewriter.mergeBlocks(&Op.getBody().front(), ScopeBody,
+                         Closure.getResult());
+    Rewriter.replaceOp(Op, Construct.getResult());
     return llvm::success();
   }
 };
@@ -1932,6 +1966,7 @@ public:
     PS.add<InferMatchIfThenArgType>(Ctx);
     PS.add<InferLiftStoreType>(Ctx);
     PS.add<InferExtractType>(Ctx);
+    PS.add<FlattenExtract>(Ctx);
     PS.add<InferGetType>(SchirClangOpt.get(), Ctx);
     PS.add<InferConstexprType>(SchirClangOpt.get(), Ctx);
     PS.add<InferMatchOverloadType>(SchirClangOpt.get(), Ctx);
