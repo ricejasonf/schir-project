@@ -56,6 +56,19 @@ inline constexpr llvm::StringLiteral ShaderEntryAttrName =
 std::string getCAdapterName(llvm::StringRef SymName);
 }
 
+namespace nbdl_spec {
+// Check that no region of an op with the RestrictEffects trait holds a
+// nbdl.scope outside of closures, match-fns, and nested ops with the trait.
+llvm::LogicalResult checkRestrictEffects(mlir::Operation* Op);
+
+namespace OpTrait {
+// Define the C++ trait of Nbdl_RestrictEffects (see Nbdl.td).
+template <typename ConcreteType>
+class RestrictEffects
+    : public mlir::OpTrait::TraitBase<ConcreteType, RestrictEffects> {};
+} // namespace OpTrait
+} // namespace nbdl_spec
+
 // Include the generated header files
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"

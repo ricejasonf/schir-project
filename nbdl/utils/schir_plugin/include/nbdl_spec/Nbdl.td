@@ -236,6 +236,15 @@ def Nbdl_Type : AnyTypeOf<[Nbdl_Store,
 // Keys may be any value (e.g. a literal or member name.)
 def Nbdl_Key : Optional<AnyType>;
 
+// Treat an op as having no side effects. Reject a nbdl.scope (ie sequenced
+// operations) in its body, including the bodies of match-fns and closures
+// inlined into it, and leave any other side effect in its body unspecified.
+def Nbdl_RestrictEffectsTrait : NativeOpTrait<"RestrictEffects"> {
+  let cppNamespace = "::nbdl_spec::OpTrait";
+}
+def Nbdl_RestrictEffects : TraitList<[NoMemoryEffect,
+                                      Nbdl_RestrictEffectsTrait]>;
+
 class Nbdl_Op<string mnemonic, list<Trait> traits = []> :
     Op<Nbdl_Dialect, mnemonic, traits>;
 
@@ -529,9 +538,9 @@ def Nbdl_ReturnClosureOp : Nbdl_Op<"return_closure", [Pure]> {
   let results = (outs Nbdl_Closure:$result);
 }
 
-def Nbdl_ExtractOp : Nbdl_Op<"extract", []> {
+def Nbdl_ExtractOp : Nbdl_Op<"extract", [Nbdl_RestrictEffects]> {
   let description = [{
-    Extract the value from the store passed as an argument to
+    Extract the value from a store passed as an argument to
     the provided callback (a block arg). If multiple types
     are yielded, then the result is a raw variant of those types.
   }];

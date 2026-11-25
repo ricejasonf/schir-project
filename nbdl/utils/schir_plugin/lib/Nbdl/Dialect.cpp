@@ -168,6 +168,26 @@ nbdl_spec::ExtractOp nbdl_spec::getExtractOfCallback(mlir::Value V) {
   return llvm::dyn_cast_or_null<ExtractOp>(Arg.getOwner()->getParentOp());
 }
 
+llvm::LogicalResult nbdl_spec::checkRestrictEffects(mlir::Operation* Op) {
+  mlir::Operation* Scope = nullptr;
+  for (mlir::Region& R : Op->getRegions()) {
+    R.walk<mlir::WalkOrder::PreOrder>([&](mlir::Operation* Nested) {
+      // Leave nested ops with the trait to their own verifier.
+      if (isa<ClosureOp, DefineMatchFnOp>(Nested) ||
+          Nested->hasTrait<OpTrait::RestrictEffects>())
+        return mlir::WalkResult::skip();
+      if (!isa<ScopeOp>(Nested))
+        return mlir::WalkResult::advance();
+      Scope = Nested;
+      return mlir::WalkResult::interrupt();
+    });
+    if (Scope)
+      return mlir::emitError(Scope->getLoc())
+        << "'" << Op->getName() << "' may not sequence operations in its body";
+  }
+  return llvm::success();
+}
+
 llvm::LogicalResult nbdl_spec::ExtractOp::verify() {
   mlir::Block& Body = getBody().front();
   if (Body.getNumArguments() != 1 ||

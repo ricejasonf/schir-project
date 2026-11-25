@@ -41,6 +41,7 @@ inline int dec(int N) { return N - 1; }
 #pragma schir_scheme
 {
 (import (nbdl spec)
+        (only (schir base) let)
         (only (schir mlir) type))
 
 (define i32 (type "i32"))
@@ -51,6 +52,7 @@ inline int dec(int N) { return N - 1; }
             extract_recursive
             extract_nested
             extract_nested_variant
+            extract_nested_block
             extract_flattened
             extract_store_alts
             match_two
@@ -246,6 +248,18 @@ inline int dec(int N) { return N - 1; }
   (return (extract (yield)
             (match-if B (visit yield V) (visit yield C)))))
 
+; // Inline a nested extract whose visit is in a nested block.
+; // CHECK-LABEL: func.func @"::foo::extract_nested_block"
+; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"double">>
+; // CHECK: "nbdl.construct"
+; // CHECK-NOT: "nbdl.construct"
+; // CHECK: "nbdl.return"
+(define-fn extract_nested_block ((B : 'int) (I : 'int) (D : 'double))
+    -> (!nbdl.unknown)
+  (return (extract (outer)
+            (let ((X (extract (inner) (visit inner I))))
+              (match-if B (visit outer X) (visit outer D))))))
+
 ; // Extract the empty type when the callback is never visited.
 ; // CHECK-LABEL: func.func @extract_none
 ; // CHECK-SAME: -> !nbdl.empty
@@ -300,6 +314,11 @@ int main() {
   SCHIR_ASSERT(foo::extract_recursive(3) == 0);
 
   SCHIR_ASSERT(foo::extract_nested(4) == 4);
+
+  std::variant<int, double> Nested = foo::extract_nested_block(true, 1, 2.0);
+  SCHIR_ASSERT(std::get<int>(Nested) == 1);
+  Nested = foo::extract_nested_block(false, 1, 2.0);
+  SCHIR_ASSERT(std::get<double>(Nested) == 2.0);
 
   std::variant<int, float, double, char> Four = foo::extract_cpp_variant(
       true, foo::nested_t(std::variant<int, float>(2.0f)), 'c');

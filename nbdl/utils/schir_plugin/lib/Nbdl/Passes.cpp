@@ -1134,13 +1134,8 @@ nbdl_spec::VisitOp getInlineVisit(nbdl_spec::ExtractOp Op) {
   auto Visit = dyn_cast<nbdl_spec::VisitOp>(User);
   if (!Visit || Visit.getArgs().size() != 1 || Visit.getSfinae() ||
       !nbdl_spec::getExtractOfCallback(Visit.getFn()) ||
-      !getTailDiscard(Visit) || Visit->getBlock() != Op->getBlock())
+      !getTailDiscard(Visit))
     return {};
-  // Require that only pure ops come between the extract and the visit.
-  for (mlir::Operation* Between = Op->getNextNode(); Between != Visit;
-       Between = Between->getNextNode())
-    if (!mlir::isPure(Between))
-      return {};
   return Visit;
 }
 
@@ -1180,6 +1175,9 @@ struct FlattenExtract : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
       mlir::PatternRewriter& Rewriter) const override {
     if (needsResolve(Op.getResult()))
       return Rewriter.notifyMatchFailure(Op, "type is not resolved");
+    // Wait for the outer extract so its check never sees the scope.
+    if (Op->getParentOfType<nbdl_spec::ExtractOp>())
+      return Rewriter.notifyMatchFailure(Op, "outer extract is not flattened");
     // Wait for the nested extracts that inline into this one.
     mlir::WalkResult Nested = Op.getBody().walk([&](nbdl_spec::ExtractOp E) {
       nbdl_spec::VisitOp Visit = getInlineVisit(E);
@@ -1188,6 +1186,9 @@ struct FlattenExtract : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
     });
     if (Nested.wasInterrupted())
       return Rewriter.notifyMatchFailure(Op, "nested extract is not inlined");
+    // Check the body once every visit in it is inlined, and flatten it anyway
+    // so the greedy driver does not revisit it and report the error again.
+    (void)nbdl_spec::checkRestrictEffects(Op);
 
     mlir::MLIRContext* Ctx = Op.getContext();
     mlir::Location Loc = Op.getLoc();
