@@ -44,7 +44,7 @@ struct SchirClangMutex {
 // Call Fn with exclusive access to the Clang instance of SCM.
 std::pair<llvm::LogicalResult, std::string>
 withSchirClang(SchirClangMutex* SCM,
-               llvm::function_ref<void(schir::SchirClang)> Fn) {
+               llvm::function_ref<void(schir::SchirClang&)> Fn) {
   if (!SCM)
     return {llvm::failure(), "no SchirClang instance"};
 
@@ -136,7 +136,7 @@ protected:
   }
 
   std::pair<llvm::LogicalResult, std::string>
-  WithSchirClang(llvm::function_ref<void(schir::SchirClang)> Fn) const {
+  WithSchirClang(llvm::function_ref<void(schir::SchirClang&)> Fn) const {
     return withSchirClang(SchirClangOpt, Fn);
   }
 
@@ -149,17 +149,13 @@ protected:
       ::addFlatAlts(NoClang, {}, T, Alts);
       return llvm::success();
     }
-    std::string Error;
     auto [SCResult, ErrorMsg] = WithSchirClang(
-      [&](schir::SchirClang SchirClang) {
+      [&](schir::SchirClang& SchirClang) {
         ::addFlatAlts(SchirClang, getSchirLoc(Op->getLoc()), T, Alts);
-        Error = SchirClang.ErrorMsg;
       });
-    if (llvm::failed(SCResult))
-      Error = ErrorMsg;
-    if (Error.empty())
+    if (llvm::succeeded(SCResult))
       return llvm::success();
-    Op->emitError("clang variant probe failed: ") << Error;
+    Op->emitError("clang variant probe failed: ") << ErrorMsg;
     return llvm::failure();
   }
 
@@ -183,7 +179,7 @@ protected:
       return {};
     std::string Canonical;
     auto [SCResult, ErrorMsg] = WithSchirClang(
-      [&](schir::SchirClang SchirClang) {
+      [&](schir::SchirClang& SchirClang) {
         Canonical = canonicalizeCppTypename(SchirClang, L, Typename);
       });
     if (llvm::failed(SCResult))
@@ -616,7 +612,7 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
       // Map cpp type strings to mlir type strings. Allow nullptr.
       llvm::SmallVector<schir::String*, 8> MappedTypeStrs;
       auto [SCResult, ErrorMsg] = WithSchirClang(
-        [&](schir::SchirClang SchirClang) {
+        [&](schir::SchirClang& SchirClang) {
           for (auto [Arg, ParamT] : llvm::zip(Args, ParamTs)) {
             std::string CppTypeStr = getCppTypename(Arg);
             if (CppTypeStr.empty()) {
@@ -925,7 +921,7 @@ struct InferVisitResultType : OpRewriteSchirClang<nbdl_spec::VisitOp> {
       }
 
       auto [SCResult, ErrorMsg] = WithSchirClang(
-        [&](schir::SchirClang SchirClang) {
+        [&](schir::SchirClang& SchirClang) {
           // TODO Loc could be hoisted from here.
           schir::SourceLocation Loc(mlir::OpaqueLoc
               ::getUnderlyingLocationOrNull<
@@ -1028,7 +1024,7 @@ struct InferMatchEachArgType
           ::getUnderlyingLocationOrNull<
             schir::SourceLocationEncoding*>(Op.getLoc()));
       auto [SCResult, ErrorMsg] = WithSchirClang(
-        [&](schir::SchirClang SchirClang) {
+        [&](schir::SchirClang& SchirClang) {
           Typename = SchirClang.ExprType(Loc, Expr);
         });
       if (llvm::failed(SCResult)) {
@@ -1241,7 +1237,7 @@ struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
         ::getUnderlyingLocationOrNull<
           schir::SourceLocationEncoding*>(Op.getLoc()));
     auto [SCResult, ErrorMsg] = WithSchirClang(
-      [&](schir::SchirClang SchirClang) {
+      [&](schir::SchirClang& SchirClang) {
         Typename = SchirClang.ExprType(Loc, Expr);
       });
     if (llvm::failed(SCResult)) {
@@ -1355,7 +1351,7 @@ struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
           schir::SourceLocationEncoding*>(Op.getLoc()));
     llvm::SmallVector<std::string, 4> Alts;
     auto [SCResult, ErrorMsg] = WithSchirClang(
-      [&](schir::SchirClang SchirClang) {
+      [&](schir::SchirClang& SchirClang) {
         for (llvm::StringRef StoreAlt : StoreAlts) {
           for (llvm::StringRef KeyAlt : KeyAlts) {
             std::string ProbeName = getUniqueProbeName();
@@ -1444,7 +1440,7 @@ struct InferConstexprType : OpRewriteSchirClang<nbdl_spec::ConstexprOp> {
         ::getUnderlyingLocationOrNull<
           schir::SourceLocationEncoding*>(Op.getLoc()));
     auto [SCResult, ErrorMsg] = WithSchirClang(
-      [&](schir::SchirClang SchirClang) {
+      [&](schir::SchirClang& SchirClang) {
         Typename = SchirClang.ExprType(Loc, Op.getExpr());
       });
     if (llvm::failed(SCResult)) {
@@ -1570,7 +1566,7 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
           ::getUnderlyingLocationOrNull<
             schir::SourceLocationEncoding*>(Op.getLoc()));
       auto [SCResult, ErrorMsg] = WithSchirClang(
-        [&](schir::SchirClang SchirClang) {
+        [&](schir::SchirClang& SchirClang) {
           std::string Expr = "!::nbdl::detail::HasMatchUnitImpl<" +
                              CppTypeStr + ">";
           IsIdentity = SchirClang.ExprEvalBool(Loc, Expr);
@@ -2025,7 +2021,7 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
     [&](nbdl_spec::CppAliasType T) -> std::optional<mlir::Type> {
       std::string Canonical;
       auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
-        [&](schir::SchirClang SchirClang) {
+        [&](schir::SchirClang& SchirClang) {
           Canonical = canonicalizeCppTypename(SchirClang, CurOp->getLoc(),
                                               T.getCppTypename());
         });
@@ -2050,14 +2046,13 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
       std::string Error;
       if (llvm::any_of(CanonicalAlts, nbdl_spec::isStdVariantType)) {
         auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
-          [&](schir::SchirClang SchirClang) {
+          [&](schir::SchirClang& SchirClang) {
             for (mlir::Type AltT : CanonicalAlts)
               addFlatAlts(SchirClang, getSchirLoc(CurOp->getLoc()), AltT,
                           Alts);
-            Error = SchirClang.ErrorMsg;
           });
         if (llvm::failed(SCResult))
-          Error = ErrorMsg;
+          Error = std::move(ErrorMsg);
       } else {
         Alts = std::move(CanonicalAlts);
       }
