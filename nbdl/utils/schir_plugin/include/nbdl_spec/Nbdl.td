@@ -577,13 +577,15 @@ def Nbdl_ContOp : Nbdl_Op<"cont", [Terminator]> {
 
 def Nbdl_ConstructOp : Nbdl_Op<"construct", []> {
   let description = [{
-    Construct an object of the result type with the arguments.
-    The result is a raw value (not a store) since the object is not
-    a node in a state tree until it is lifted (see LiftStoreOp.)
+    Construct an object of the result type with the arguments.  a node in a
+    state tree until it is lifted (see LiftStoreOp.) Note that the result is a
+    raw value (not a store) since the object is not a node in a state tree
+    until it is lifted (see LiftStoreOp.)
   }];
 
   let arguments = (ins Variadic<AnyType>:$args);
   let results = (outs AnyType:$result);
+  let hasVerifier = 1;
 }
 
 def Nbdl_TuplePackOp : Nbdl_Op<"tuple_pack", [Pure]> {

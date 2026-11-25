@@ -429,6 +429,7 @@
     (define !nbdl.closure (type "!nbdl.closure"))
     (define !nbdl.unit (type "!nbdl.unit"))
     (define !nbdl.unknown (type "!nbdl.unknown"))
+    (define !auto (type "!nbdl.unknown"))
     (define i32 (type "i32"))
     (define f32 (type "f32"))
 
@@ -834,32 +835,22 @@
           (cons DefineStructOp %lowerable-struct-ops)))
       (make-named-struct (top-level-name Sym) DefineStructOp CppVisible))
 
-    ;; Create the member (Key Store KeyLoc) of a define-struct clause.
-    (define-syntax %struct-member-clause
-      (syntax-rules (member: init-args: value:)
-        ((%struct-member-clause (member: Key (value: Expr)))
-         (list Key (lift-store Expr) (syntax-source-loc Key)))
-        ((%struct-member-clause
-           (member: Key Typename (init-args: InitArg ...)))
-         (list Key
-               (store Typename (init-args: InitArg ...))
-               (syntax-source-loc Key)))))
-
     ;; Define a struct where each key is a member name.
-    ;; Construct each member from a typename with init-args, or lift it
-    ;; from the raw value of an expression with value:.
-    ;;   (member: Key Typename (init-args: InitArg ...))
-    ;;   (member: Key (value: Expr))
     (define-syntax define-struct
-      (syntax-rules ()
-        ((define-struct Name (Formals ...) MemberN ...)
+      (syntax-rules (member: init-args:)
+        ((define-struct Name (Formals ...)
+           (member: KeyN TypenameN (init-args: InitArgsNN ...)) ...)
          (define Name
            (make-struct
              (syntax-source-loc Name)
              'Name
              (length '(Formals ...))
              (lambda (Formals ...)
-               (list (%struct-member-clause MemberN) ...)))))))
+               (list
+                 (list KeyN
+                       (store TypenameN (init-args: InitArgsNN ...))
+                       (syntax-source-loc KeyN))
+                 ...)))))))
 
     ;; Denote the name of a store defined as top level operation
     ;; in the module.
@@ -2084,6 +2075,7 @@
     type->cpp
     !cpp
     !nbdl.unknown
+    !auto
     dump
 
     ;; Stuff that should be broken out as a common details lib

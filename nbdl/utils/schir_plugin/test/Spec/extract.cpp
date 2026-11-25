@@ -287,7 +287,7 @@ inline int dec(int N) { return N - 1; }
 ; // CHECK: "nbdl.get"
 ; // CHECK-SAME: -> !nbdl.store<i32>
 (define-struct holder_s ()
-  (member: '.v (value: (extract (yield) (visit yield 5)))))
+  (member: '.v !auto (init-args: (extract (yield) (visit yield 5)))))
 
 (define-fn holder_v () -> (i32)
   (match (get (lift-store (construct holder_s)) '.v)

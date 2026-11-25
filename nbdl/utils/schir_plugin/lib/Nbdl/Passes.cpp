@@ -1119,6 +1119,34 @@ struct InferExtractType : OpRewriteSchirClang<nbdl_spec::ExtractOp> {
   }
 };
 
+// Infer the result type of a construct from a single argument,
+// unwrapping a store with a single alternative.
+struct InferConstructType : mlir::OpRewritePattern<nbdl_spec::ConstructOp> {
+  using mlir::OpRewritePattern<nbdl_spec::ConstructOp>::OpRewritePattern;
+
+  llvm::LogicalResult matchAndRewrite(
+      nbdl_spec::ConstructOp Op,
+      mlir::PatternRewriter& Rewriter) const override {
+    if (!needsResolve(Op.getResult()))
+      return Rewriter.notifyMatchFailure(Op, "type already resolved");
+    mlir::Type ArgT = Op.getArgs().front().getType();
+    if (needsResolveT(ArgT))
+      return Rewriter.notifyMatchFailure(Op, "init-arg is not resolved");
+
+    mlir::Type NewT = ArgT;
+    if (auto ST = dyn_cast<nbdl_spec::StoreType>(ArgT)) {
+      NewT = getSingleAltT(ST);
+      if (!NewT) {
+        Op.emitError("unable to infer a type from a store with several "
+                     "alternatives: ") << ArgT;
+        NewT = nbdl_spec::EmptyType::get(Op.getContext());
+      }
+    }
+    Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewT); });
+    return llvm::success();
+  }
+};
+
 // Get the visit on the callback of another extract that is the only use
 // of the extract and ends its block or null if there is none.
 nbdl_spec::VisitOp getInlineVisit(nbdl_spec::ExtractOp Op) {
@@ -2153,6 +2181,7 @@ public:
     PS.add<InferMatchIfThenArgType>(Ctx);
     PS.add<InferLiftStoreType>(SchirClangOpt.get(), Ctx);
     PS.add<InferExtractType>(SchirClangOpt.get(), Ctx);
+    PS.add<InferConstructType>(Ctx);
     PS.add<InlineExtract>(Ctx, mlir::PatternBenefit(2));
     PS.add<FlattenExtract>(Ctx);
     PS.add<InferGetType>(SchirClangOpt.get(), Ctx);

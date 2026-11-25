@@ -188,6 +188,13 @@ llvm::LogicalResult nbdl_spec::checkRestrictEffects(mlir::Operation* Op) {
   return llvm::success();
 }
 
+llvm::LogicalResult nbdl_spec::ConstructOp::verify() {
+  if (schir_common::isPlaceholder(getResult().getType()) &&
+      getArgs().size() != 1)
+    return emitOpError("expecting a single init-arg to infer the type from");
+  return llvm::success();
+}
+
 llvm::LogicalResult nbdl_spec::ExtractOp::verify() {
   mlir::Block& Body = getBody().front();
   if (Body.getNumArguments() != 1 ||
