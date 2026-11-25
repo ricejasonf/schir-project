@@ -528,10 +528,16 @@ void nbdl_spec_create_store_type(schir::Context& C, schir::ValueRefs Args) {
     auto Type = schir::any_cast<mlir::Type>(Arg);
     if (!Type)
       return C.RaiseError("expecting a mlir.type: {}", Arg);
-    HasPlaceholder |= schir_common::isPlaceholder(Type);
-    TypeAttrs.push_back(mlir::TypeAttr::get(Type));
+    HasPlaceholder |= schir_common::isPlaceholder(Type) ||
+                      nbdl_spec::isStdVariantType(Type);
+    if (auto RVT = llvm::dyn_cast<nbdl_spec::RawVariantType>(Type))
+      for (mlir::Type AltT : RVT.getTypes())
+        TypeAttrs.push_back(mlir::TypeAttr::get(AltT));
+    else
+      TypeAttrs.push_back(mlir::TypeAttr::get(Type));
   }
-  // A store of a type that is not yet inferred is unresolved.
+  // Leave the store unresolved until every type and the alternatives
+  // of each std::variant are inferred.
   if (HasPlaceholder)
     TypeAttrs.clear();
 

@@ -28,6 +28,13 @@ struct kind_sink {
   void operator()(double) const { *dest = 3; }
 };
 
+using nested_t = std::variant<std::variant<int, float>, double>;
+
+// Hold a nested std::variant as a member.
+struct nested_holder {
+  nested_t v;
+};
+
 inline bool positive(int N) { return N > 0; }
 inline int dec(int N) { return N - 1; }
 
@@ -44,10 +51,14 @@ inline int dec(int N) { return N - 1; }
             extract_recursive
             extract_nested
             extract_nested_variant
-            extract_variant_of_variant
+            extract_flattened
+            extract_store_alts
             match_two
-            match_variant_of_variant
-            match_variant_of_variant_else)
+            match_flattened
+            match_flattened_else
+            match_cpp_variant
+            match_cpp_variant_member
+            extract_cpp_variant)
 
 ; // Extract a value of a single type.
 ; // CHECK-LABEL: func.func @"::foo::extract_one"
@@ -129,12 +140,11 @@ inline int dec(int N) { return N - 1; }
             (visit outer (extract (inner)
                            (match-if B (visit inner I) (visit inner F)))))))
 
-; // Extract a variant with the variant of a nested extract as an alternative.
-; // CHECK-LABEL: func.func @"::foo::extract_variant_of_variant"
+; // Flatten the variant of a nested extract into the alternatives.
+; // CHECK-LABEL: func.func @"::foo::extract_flattened"
 ; // CHECK-SAME: -> !nbdl.raw_variant<
-; // CHECK-SAME: !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"float">>,
-; // CHECK-SAME: !nbdl.cpp<"double">>
-(define-fn extract_variant_of_variant ((B : 'int) (C : 'int) (I : 'int)
+; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"double">>
+(define-fn extract_flattened ((B : 'int) (C : 'int) (I : 'int)
                                        (F : 'float) (D : 'double))
     -> (!nbdl.unknown)
   (return (extract (outer)
@@ -143,11 +153,26 @@ inline int dec(int N) { return N - 1; }
                              (match-if C (visit inner I) (visit inner F))))
               (visit outer D)))))
 
-; // Match the extracted variant of variant by its type.
-; // CHECK-LABEL: func.func @"::foo::match_variant_of_variant"
-; // CHECK: -> !nbdl.store<!nbdl.raw_variant<
-; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">>, !nbdl.cpp<"double">>
-(define-fn match_variant_of_variant ((Sink : 'foo::kind_sink) (B : 'int)
+; // Flatten a store with several alternatives into the alternatives.
+; // CHECK-LABEL: func.func @"::foo::extract_store_alts"
+; // CHECK-SAME: -> !nbdl.raw_variant<
+; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"double">>
+(define-fn extract_store_alts ((B : 'int) (C : 'int) (I : 'int)
+                               (F : 'float) (D : 'double))
+    -> (!nbdl.unknown)
+  (return (extract (outer)
+            (match-if B
+              (visit outer
+                     (lift-store
+                       (extract (inner)
+                         (match-if C (visit inner I) (visit inner F)))))
+              (visit outer D)))))
+
+; // Match the flattened variant by its type.
+; // CHECK-LABEL: func.func @"::foo::match_flattened"
+; // CHECK: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
+; // CHECK-SAME: !nbdl.cpp<"double">>
+(define-fn match_flattened ((Sink : 'foo::kind_sink) (B : 'int)
                                      (C : 'int) (I : 'int) (F : 'float)
                                      (D : 'double)) -> ()
   (match (lift-store
@@ -161,11 +186,11 @@ inline int dec(int N) { return N - 1; }
     ('double => (lambda (V) (visit Sink V))))
   (return))
 
-; // Match the extracted variant of variant with one overload.
-; // CHECK-LABEL: func.func @"::foo::match_variant_of_variant_else"
-; // CHECK: -> !nbdl.store<!nbdl.raw_variant<
-; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">>, !nbdl.cpp<"double">>
-(define-fn match_variant_of_variant_else ((Sink : 'foo::kind_sink) (B : 'int)
+; // Match the flattened variant with one overload.
+; // CHECK-LABEL: func.func @"::foo::match_flattened_else"
+; // CHECK: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
+; // CHECK-SAME: !nbdl.cpp<"double">>
+(define-fn match_flattened_else ((Sink : 'foo::kind_sink) (B : 'int)
                                           (C : 'int) (I : 'int) (F : 'float)
                                           (D : 'double)) -> ()
   (match (lift-store
@@ -176,6 +201,40 @@ inline int dec(int N) { return N - 1; }
                (visit outer D))))
     (else => (lambda (V) (visit Sink V))))
   (return))
+
+; // Lift a nested std::variant to a store of the flat alternatives.
+; // CHECK-LABEL: func.func @"::foo::match_cpp_variant"
+; // CHECK: "nbdl.lift_store"
+; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
+; // CHECK-SAME: !nbdl.cpp<"double">>
+(define-fn match_cpp_variant ((Sink : 'foo::kind_sink) (V : 'foo::nested_t))
+    -> ()
+  (match (lift-store V)
+    ('int => (lambda (X) (visit Sink X)))
+    ('float => (lambda (X) (visit Sink X)))
+    ('double => (lambda (X) (visit Sink X))))
+  (return))
+
+; // Get a nested std::variant member as a store of the flat alternatives.
+; // CHECK-LABEL: func.func @"::foo::match_cpp_variant_member"
+; // CHECK: "nbdl.get"
+; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
+; // CHECK-SAME: !nbdl.cpp<"double">>
+(define-fn match_cpp_variant_member ((Sink : 'foo::kind_sink)
+                                     (H : 'foo::nested_holder)) -> ()
+  (match (get (lift-store H) '.v)
+    (else => (lambda (X) (visit Sink X))))
+  (return))
+
+; // Extract the flat alternatives of a nested std::variant with another type.
+; // CHECK-LABEL: func.func @"::foo::extract_cpp_variant"
+; // CHECK-SAME: -> !nbdl.raw_variant<
+; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"double">,
+; // CHECK-SAME: !nbdl.cpp<"char">>
+(define-fn extract_cpp_variant ((B : 'int) (V : 'foo::nested_t) (C : 'char))
+    -> (!nbdl.unknown)
+  (return (extract (yield)
+            (match-if B (visit yield V) (visit yield C)))))
 
 ; // Extract the empty type when the callback is never visited.
 ; // CHECK-LABEL: func.func @extract_none
@@ -220,13 +279,33 @@ int main() {
 
   SCHIR_ASSERT(foo::extract_nested(4) == 4);
 
-  std::variant<std::variant<int, float>, double> Nested =
-      foo::extract_variant_of_variant(true, true, 1, 2.0f, 3.0);
-  SCHIR_ASSERT(std::get<int>(std::get<0>(Nested)) == 1);
-  Nested = foo::extract_variant_of_variant(true, false, 1, 2.0f, 3.0);
-  SCHIR_ASSERT(std::get<float>(std::get<0>(Nested)) == 2.0f);
-  Nested = foo::extract_variant_of_variant(false, true, 1, 2.0f, 3.0);
-  SCHIR_ASSERT(std::get<double>(Nested) == 3.0);
+  std::variant<int, float, double, char> Four = foo::extract_cpp_variant(
+      true, foo::nested_t(std::variant<int, float>(2.0f)), 'c');
+  SCHIR_ASSERT(std::get<float>(Four) == 2.0f);
+  Four = foo::extract_cpp_variant(true, foo::nested_t(3.0), 'c');
+  SCHIR_ASSERT(std::get<double>(Four) == 3.0);
+  Four = foo::extract_cpp_variant(false, foo::nested_t(3.0), 'c');
+  SCHIR_ASSERT(std::get<char>(Four) == 'c');
+
+  Two = foo::extract_nested_variant(true, 1, 2.0f);
+  SCHIR_ASSERT(std::get<int>(Two) == 1);
+  Two = foo::extract_nested_variant(false, 1, 2.0f);
+  SCHIR_ASSERT(std::get<float>(Two) == 2.0f);
+
+  std::variant<int, float, double> Three =
+      foo::extract_flattened(true, true, 1, 2.0f, 3.0);
+  SCHIR_ASSERT(std::get<int>(Three) == 1);
+  Three = foo::extract_flattened(true, false, 1, 2.0f, 3.0);
+  SCHIR_ASSERT(std::get<float>(Three) == 2.0f);
+  Three = foo::extract_flattened(false, true, 1, 2.0f, 3.0);
+  SCHIR_ASSERT(std::get<double>(Three) == 3.0);
+
+  Three = foo::extract_store_alts(true, true, 1, 2.0f, 3.0);
+  SCHIR_ASSERT(std::get<int>(Three) == 1);
+  Three = foo::extract_store_alts(true, false, 1, 2.0f, 3.0);
+  SCHIR_ASSERT(std::get<float>(Three) == 2.0f);
+  Three = foo::extract_store_alts(false, true, 1, 2.0f, 3.0);
+  SCHIR_ASSERT(std::get<double>(Three) == 3.0);
 
   int Kind = 0;
   foo::match_two(foo::kind_sink{&Kind}, true, 1, 2.0f);
@@ -234,23 +313,39 @@ int main() {
   foo::match_two(foo::kind_sink{&Kind}, false, 1, 2.0f);
   SCHIR_ASSERT(Kind == 2);
 
-  foo::match_variant_of_variant(foo::kind_sink{&Kind}, true, true, 1, 2.0f,
+  foo::match_flattened(foo::kind_sink{&Kind}, true, true, 1, 2.0f,
                                 3.0);
   SCHIR_ASSERT(Kind == 1);
-  foo::match_variant_of_variant(foo::kind_sink{&Kind}, true, false, 1, 2.0f,
+  foo::match_flattened(foo::kind_sink{&Kind}, true, false, 1, 2.0f,
                                 3.0);
   SCHIR_ASSERT(Kind == 2);
-  foo::match_variant_of_variant(foo::kind_sink{&Kind}, false, true, 1, 2.0f,
+  foo::match_flattened(foo::kind_sink{&Kind}, false, true, 1, 2.0f,
                                 3.0);
   SCHIR_ASSERT(Kind == 3);
 
-  foo::match_variant_of_variant_else(foo::kind_sink{&Kind}, true, true, 1,
+  foo::match_cpp_variant(foo::kind_sink{&Kind}, foo::nested_t(2.0));
+  SCHIR_ASSERT(Kind == 3);
+  foo::match_cpp_variant(foo::kind_sink{&Kind},
+                         foo::nested_t(std::variant<int, float>(1)));
+  SCHIR_ASSERT(Kind == 1);
+  foo::match_cpp_variant(foo::kind_sink{&Kind},
+                         foo::nested_t(std::variant<int, float>(2.0f)));
+  SCHIR_ASSERT(Kind == 2);
+
+  foo::match_cpp_variant_member(foo::kind_sink{&Kind},
+      foo::nested_holder{std::variant<int, float>(2.0f)});
+  SCHIR_ASSERT(Kind == 2);
+  foo::match_cpp_variant_member(foo::kind_sink{&Kind},
+                                foo::nested_holder{3.0});
+  SCHIR_ASSERT(Kind == 3);
+
+  foo::match_flattened_else(foo::kind_sink{&Kind}, true, true, 1,
                                      2.0f, 3.0);
   SCHIR_ASSERT(Kind == 1);
-  foo::match_variant_of_variant_else(foo::kind_sink{&Kind}, true, false, 1,
+  foo::match_flattened_else(foo::kind_sink{&Kind}, true, false, 1,
                                      2.0f, 3.0);
   SCHIR_ASSERT(Kind == 2);
-  foo::match_variant_of_variant_else(foo::kind_sink{&Kind}, false, true, 1,
+  foo::match_flattened_else(foo::kind_sink{&Kind}, false, true, 1,
                                      2.0f, 3.0);
   SCHIR_ASSERT(Kind == 3);
 }

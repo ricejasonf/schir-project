@@ -51,18 +51,29 @@ void nbdl_spec::NbdlDialect::initialize() {
 }
 #pragma clang diagnostic pop
 
-nbdl_spec::StoreType
-nbdl_spec::StoreType::get(mlir::MLIRContext* Ctx,
-                          llvm::ArrayRef<mlir::TypeAttr> TypeAttrsRef) {
-  llvm::SmallVector<mlir::TypeAttr, 8> TypeAttrs(TypeAttrsRef);
-  // Sort and unique the inputs. (not stable)
+// Sort and unique the alternatives of a store. (not stable)
+static llvm::ArrayRef<mlir::TypeAttr>
+sortStoreAlts(llvm::SmallVectorImpl<mlir::TypeAttr>& TypeAttrs) {
   llvm::sort(TypeAttrs, [](auto const& A, auto const& B) {
       void const* AT = A.getValue().getTypeID().getAsOpaquePointer();
       void const* BT = B.getValue().getTypeID().getAsOpaquePointer();
       return AT < BT;
     });
-  TypeAttrsRef = llvm::ArrayRef(TypeAttrs.begin(), llvm::unique(TypeAttrs));
-  return Base::get(Ctx, TypeAttrsRef);
+  return llvm::ArrayRef(TypeAttrs.begin(), llvm::unique(TypeAttrs));
+}
+
+nbdl_spec::StoreType
+nbdl_spec::StoreType::get(mlir::MLIRContext* Ctx,
+                          llvm::ArrayRef<mlir::TypeAttr> TypeAttrsRef) {
+  llvm::SmallVector<mlir::TypeAttr, 8> TypeAttrs(TypeAttrsRef);
+  return Base::get(Ctx, sortStoreAlts(TypeAttrs));
+}
+
+nbdl_spec::StoreType nbdl_spec::StoreType::getChecked(
+    llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,
+    mlir::MLIRContext* Ctx, llvm::ArrayRef<mlir::TypeAttr> TypeAttrsRef) {
+  llvm::SmallVector<mlir::TypeAttr, 8> TypeAttrs(TypeAttrsRef);
+  return Base::getChecked(EmitError, Ctx, sortStoreAlts(TypeAttrs));
 }
 
 void nbdl_spec::ScopeOp::build(::mlir::OpBuilder&,
@@ -282,8 +293,53 @@ llvm::LogicalResult nbdl_spec::StructNameOp::verify() {
   return mlir::success();
 }
 
+bool nbdl_spec::isStdVariantType(mlir::Type T) {
+  auto CT = llvm::dyn_cast<CppType>(T);
+  if (!CT)
+    return false;
+  llvm::StringRef Name = CT.getCppTypename();
+  Name.consume_front("::");
+  return Name.starts_with("std::variant<");
+}
+
+// Check that T is not a variant as an alternative of Owner.
+static llvm::LogicalResult verifyFlatAlt(
+    llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,
+    llvm::StringRef Owner, mlir::Type T) {
+  if (llvm::isa<nbdl_spec::RawVariantType>(T))
+    return EmitError() << Owner
+      << " cannot have a !nbdl.raw_variant as an alternative: " << T;
+  if (nbdl_spec::isStdVariantType(T))
+    return EmitError() << Owner
+      << " cannot have a std::variant as an alternative: " << T;
+  return llvm::success();
+}
+
+llvm::LogicalResult nbdl_spec::StoreType::verify(
+    llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,
+    llvm::ArrayRef<mlir::TypeAttr> Alts) {
+  for (mlir::TypeAttr Alt : Alts)
+    if (llvm::failed(verifyFlatAlt(EmitError, "!nbdl.store", Alt.getValue())))
+      return llvm::failure();
+  return llvm::success();
+}
+
+llvm::LogicalResult nbdl_spec::RawVariantType::verify(
+    llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,
+    llvm::ArrayRef<mlir::Type> Types) {
+  for (auto [I, T] : llvm::enumerate(Types)) {
+    if (llvm::failed(verifyFlatAlt(EmitError, "!nbdl.raw_variant", T)))
+      return llvm::failure();
+    if (llvm::is_contained(Types.take_front(I), T))
+      return EmitError() << "!nbdl.raw_variant has a duplicate type: " << T;
+  }
+  return llvm::success();
+}
+
 nbdl_spec::StoreType nbdl_spec::getLiftedStoreType(mlir::Type T) {
   mlir::MLIRContext* Ctx = T.getContext();
+  if (isStdVariantType(T))
+    return StoreType::get(Ctx);
   llvm::SmallVector<mlir::TypeAttr, 4> Alts;
   if (auto RVT = llvm::dyn_cast<RawVariantType>(T))
     for (mlir::Type AltT : RVT.getTypes())
@@ -297,6 +353,9 @@ llvm::LogicalResult nbdl_spec::LiftStoreOp::verify() {
   mlir::Type ValueT = getValue().getType();
   if (llvm::isa<nbdl_spec::StoreType>(ValueT))
     return emitOpError("cannot lift a value that is already a store");
+  // Accept any store as the lift of a std::variant.
+  if (isStdVariantType(ValueT))
+    return llvm::success();
   // A placeholder value lifts to an unresolved store.
   auto ExpectedT = schir_common::isPlaceholder(ValueT)
     ? nbdl_spec::StoreType::get(getContext())
@@ -320,12 +379,7 @@ mlir::Type nbdl_spec::getExtractedType(VisitOp Visit) {
   if (Visit.getArgs().size() != 1)
     return {};
   mlir::Type T = Visit.getArgs().front().getType();
-  if (needsResolveT(T))
-    return {};
-  if (auto ST = llvm::dyn_cast<StoreType>(T))
-    return ST.getAlts().size() == 1 ? ST.getAlts().front().getValue()
-                                    : mlir::Type();
-  return T;
+  return needsResolveT(T) ? mlir::Type() : T;
 }
 
 // Check that each value has the type of the corresponding

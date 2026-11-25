@@ -67,6 +67,58 @@ std::string canonicalizeCppTypename(schir::SchirClang SchirClang,
   return SchirClang.ParseType(Loc, Typename);
 }
 
+// Get the SchirClang source location of L.
+schir::SourceLocation getSchirLoc(mlir::Location L) {
+  return schir::SourceLocation(mlir::OpaqueLoc
+      ::getUnderlyingLocationOrNull<schir::SourceLocationEncoding*>(L));
+}
+
+// Get the name of a template that no other probe uses.
+std::string getUniqueProbeName() {
+  static unsigned ProbeId = 0;
+  return ("::nbdl::detail::probe<" + llvm::Twine(++ProbeId) +
+          ">::apply").str();
+}
+
+// Add T to Alts once, adding each alternative of a !nbdl.raw_variant
+// or a std::variant instead.
+void addFlatAlts(schir::SchirClang& SchirClang, schir::SourceLocation Loc,
+                 mlir::Type T, llvm::SmallVectorImpl<mlir::Type>& Alts) {
+  if (auto RVT = dyn_cast<nbdl_spec::RawVariantType>(T)) {
+    for (mlir::Type AltT : RVT.getTypes())
+      addFlatAlts(SchirClang, Loc, AltT, Alts);
+    return;
+  }
+  if (!nbdl_spec::isStdVariantType(T)) {
+    if (!llvm::is_contained(Alts, T))
+      Alts.push_back(T);
+    return;
+  }
+  std::string ProbeName = getUniqueProbeName();
+  std::string Expr = "[]<typename ...T>(::std::variant<T...>*) -> void { "
+                     "(void)" + ProbeName + "<T...>(); }(static_cast<" +
+                     cast<nbdl_spec::CppType>(T).getCppTypename().str() +
+                     "*>(nullptr))";
+  llvm::SmallVector<std::vector<std::string>, 1> Results;
+  SchirClang.TemplateProbe(Results, Loc, ProbeName, Expr);
+  for (std::vector<std::string>& Result : Results)
+    for (std::string& Alt : Result) {
+      if (SchirClang.HasError())
+        return;
+      addFlatAlts(SchirClang, Loc,
+                  nbdl_spec::CppType::get(T.getContext(), Alt), Alts);
+    }
+}
+
+// Get the store with the alternatives Alts.
+nbdl_spec::StoreType getStoreType(mlir::MLIRContext* Ctx,
+                                  llvm::ArrayRef<mlir::Type> Alts) {
+  llvm::SmallVector<mlir::TypeAttr, 4> AltAttrs;
+  for (mlir::Type T : Alts)
+    AltAttrs.push_back(mlir::TypeAttr::get(T));
+  return nbdl_spec::StoreType::get(Ctx, AltAttrs);
+}
+
 // Enable some patterns to use our Clang integration
 // to perform introspection on C++.
 class RewriteSchirClangBaseBase {
@@ -86,6 +138,38 @@ protected:
   std::pair<llvm::LogicalResult, std::string>
   WithSchirClang(llvm::function_ref<void(schir::SchirClang)> Fn) const {
     return withSchirClang(SchirClangOpt, Fn);
+  }
+
+  // Add the flat alternatives of T to Alts (see addFlatAlts) emitting
+  // an error at Op on failure.
+  llvm::LogicalResult addFlatAlts(mlir::Operation* Op, mlir::Type T,
+                          llvm::SmallVectorImpl<mlir::Type>& Alts) const {
+    if (!nbdl_spec::isStdVariantType(T)) {
+      schir::SchirClang NoClang;
+      ::addFlatAlts(NoClang, {}, T, Alts);
+      return llvm::success();
+    }
+    std::string Error;
+    auto [SCResult, ErrorMsg] = WithSchirClang(
+      [&](schir::SchirClang SchirClang) {
+        ::addFlatAlts(SchirClang, getSchirLoc(Op->getLoc()), T, Alts);
+        Error = SchirClang.ErrorMsg;
+      });
+    if (llvm::failed(SCResult))
+      Error = ErrorMsg;
+    if (Error.empty())
+      return llvm::success();
+    Op->emitError("clang variant probe failed: ") << Error;
+    return llvm::failure();
+  }
+
+  // Get the store of the flat alternatives of T or null on failure.
+  nbdl_spec::StoreType getFlatStoreType(mlir::Operation* Op,
+                                        mlir::Type T) const {
+    llvm::SmallVector<mlir::Type, 4> Alts;
+    if (llvm::failed(addFlatAlts(Op, T, Alts)))
+      return {};
+    return getStoreType(Op->getContext(), Alts);
   }
 
   // Get the canonical C++ typename of literal type T
@@ -960,16 +1044,17 @@ struct InferMatchEachArgType
       return llvm::failure();
     }
 
-    auto NewStoreT = nbdl_spec::StoreType::get(Op.getContext(),
-                                               mlir::TypeAttr::get(ElementT));
+    auto NewStoreT = getFlatStoreType(Op, ElementT);
+    if (!NewStoreT)
+      return llvm::failure();
     Rewriter.modifyOpInPlace(Op, [&] { ElementArg.setType(NewStoreT); });
     return llvm::success();
   }
 };
 
 // Infer the result of lifting a value whose type is inferred.
-struct InferLiftStoreType : mlir::OpRewritePattern<nbdl_spec::LiftStoreOp> {
-  using mlir::OpRewritePattern<nbdl_spec::LiftStoreOp>::OpRewritePattern;
+struct InferLiftStoreType : OpRewriteSchirClang<nbdl_spec::LiftStoreOp> {
+  using Base::Base;
 
   llvm::LogicalResult matchAndRewrite(
       nbdl_spec::LiftStoreOp Op,
@@ -980,7 +1065,11 @@ struct InferLiftStoreType : mlir::OpRewritePattern<nbdl_spec::LiftStoreOp> {
     if (needsResolveT(ValueT))
       return Rewriter.notifyMatchFailure(Op, "value type not resolved");
 
-    auto NewStoreT = nbdl_spec::getLiftedStoreType(ValueT);
+    auto NewStoreT = nbdl_spec::isStdVariantType(ValueT)
+      ? getFlatStoreType(Op, ValueT)
+      : nbdl_spec::getLiftedStoreType(ValueT);
+    if (!NewStoreT)
+      return llvm::failure();
     Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewStoreT); });
     return llvm::success();
   }
@@ -988,8 +1077,8 @@ struct InferLiftStoreType : mlir::OpRewritePattern<nbdl_spec::LiftStoreOp> {
 
 // Infer the result type of an extract from the arguments of the visits
 // on its callback.
-struct InferExtractType : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
-  using mlir::OpRewritePattern<nbdl_spec::ExtractOp>::OpRewritePattern;
+struct InferExtractType : OpRewriteSchirClang<nbdl_spec::ExtractOp> {
+  using Base::Base;
 
   llvm::LogicalResult matchAndRewrite(
       nbdl_spec::ExtractOp Op,
@@ -997,20 +1086,29 @@ struct InferExtractType : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
     if (!needsResolve(Op.getResult()))
       return Rewriter.notifyMatchFailure(Op, "type already resolved");
 
-    // Collect the distinct types in order of first call.
-    llvm::SmallVector<mlir::Type, 4> Types;
+    // Collect the argument types in order of first call.
+    llvm::SmallVector<mlir::Type, 4> ArgTypes;
     mlir::WalkResult Result = Op.getBody().walk([&](nbdl_spec::VisitOp Visit) {
       if (nbdl_spec::getExtractOfCallback(Visit.getFn()) != Op)
         return mlir::WalkResult::advance();
       mlir::Type T = nbdl_spec::getExtractedType(Visit);
       if (!T)
         return mlir::WalkResult::interrupt();
-      if (!llvm::is_contained(Types, T))
-        Types.push_back(T);
+      if (auto ST = dyn_cast<nbdl_spec::StoreType>(T))
+        for (mlir::TypeAttr Alt : ST.getAlts())
+          ArgTypes.push_back(Alt.getValue());
+      else
+        ArgTypes.push_back(T);
       return mlir::WalkResult::advance();
     });
     if (Result.wasInterrupted())
       return Rewriter.notifyMatchFailure(Op, "argument is not resolved");
+
+    // Collect the distinct alternatives in order.
+    llvm::SmallVector<mlir::Type, 4> Types;
+    for (mlir::Type T : ArgTypes)
+      if (llvm::failed(addFlatAlts(Op, T, Types)))
+        return llvm::failure();
 
     mlir::MLIRContext* Ctx = Op.getContext();
     mlir::Type NewT;
@@ -1027,7 +1125,7 @@ struct InferExtractType : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
 
 // Replace a resolved extract with a construct of its result type and
 // a scope of its body where the callback is a closure that assigns
-// its argument to the constructed value.
+// the matched alternative of its argument to the constructed value.
 struct FlattenExtract : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
   using mlir::OpRewritePattern<nbdl_spec::ExtractOp>::OpRewritePattern;
 
@@ -1045,8 +1143,12 @@ struct FlattenExtract : mlir::OpRewritePattern<nbdl_spec::ExtractOp> {
         Rewriter, Loc, nbdl_spec::ClosureType::get(Ctx));
     mlir::Block* ClosureBody = Rewriter.createBlock(
         &Closure.getBody(), {}, {nbdl_spec::StoreType::get(Ctx)}, {Loc});
+    auto Match = nbdl_spec::MatchOp::create(
+        Rewriter, Loc, ClosureBody->getArgument(0), mlir::Value(), 1);
+    mlir::Block* Overload = Rewriter.createBlock(
+        &Match.getOverloads()[0], {}, {nbdl_spec::StoreType::get(Ctx)}, {Loc});
     nbdl_spec::AssignOp::create(Rewriter, Loc, Construct.getResult(),
-                                ClosureBody->getArgument(0));
+                                Overload->getArgument(0));
 
     Rewriter.setInsertionPoint(Op);
     auto Scope = nbdl_spec::ScopeOp::create(
@@ -1150,9 +1252,10 @@ struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
       return llvm::failure();
     }
 
-    mlir::MLIRContext* Ctx = Op.getContext();
-    auto NewStoreT = nbdl_spec::StoreType::get(Ctx,
-        mlir::TypeAttr::get(nbdl_spec::CppType::get(Ctx, Typename)));
+    auto NewStoreT = getFlatStoreType(Op,
+        nbdl_spec::CppType::get(Op.getContext(), Typename));
+    if (!NewStoreT)
+      return llvm::failure();
     Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewStoreT); });
     return llvm::success();
   }
@@ -1184,9 +1287,6 @@ struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
 // copying the overload for each alternative it receives.
 struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
   using Base::Base;
-
-  // Each probe requires a unique template name.
-  static inline unsigned ProbeId = 0;
 
   // Get the C++ typenames of every alternative of a store
   // returning false if any are not C++ types.
@@ -1258,9 +1358,7 @@ struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
       [&](schir::SchirClang SchirClang) {
         for (llvm::StringRef StoreAlt : StoreAlts) {
           for (llvm::StringRef KeyAlt : KeyAlts) {
-            std::string ProbeName = ("::nbdl::detail::probe<" +
-                                     llvm::Twine(++ProbeId) +
-                                     ">::apply").str();
+            std::string ProbeName = getUniqueProbeName();
             std::string Expr;
             llvm::raw_string_ostream OS(Expr);
             OS << "::nbdl::match(::nbdl::detail::declval<" << StoreAlt
@@ -1299,13 +1397,16 @@ struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
     }
 
     mlir::MLIRContext* Ctx = Op.getContext();
-    auto getAltStoreT = [&](llvm::StringRef Alt) {
-      return nbdl_spec::StoreType::get(Ctx, mlir::TypeAttr::get(
+    llvm::SmallVector<nbdl_spec::StoreType, 4> AltStoreTs;
+    for (llvm::StringRef Alt : Alts) {
+      AltStoreTs.push_back(getFlatStoreType(Op,
             nbdl_spec::CppType::get(Ctx, Alt)));
-    };
+      if (!AltStoreTs.back())
+        return llvm::failure();
+    }
     if (Alts.size() == 1) {
       Rewriter.modifyOpInPlace(Op, [&] {
-        Arg.setType(getAltStoreT(Alts.front()));
+        Arg.setType(AltStoreTs.front());
       });
       return llvm::success();
     }
@@ -1318,9 +1419,9 @@ struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
       Rewriter.inlineRegionBefore(From, *To, To->end());
       ++To;
     }
-    for (llvm::StringRef Alt : Alts) {
+    for (nbdl_spec::StoreType AltStoreT : AltStoreTs) {
       Rewriter.cloneRegionBefore(Overload, *To, To->end());
-      To->getArgument(0).setType(getAltStoreT(Alt));
+      To->getArgument(0).setType(AltStoreT);
       ++To;
     }
     Rewriter.eraseOp(Op);
@@ -1936,6 +2037,38 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
       }
       return nbdl_spec::CppType::get(T.getContext(), Canonical);
     });
+  // Canonicalize the alternatives of a store as a flat set.
+  Replacer.addReplacement(
+    [&](nbdl_spec::StoreType T)
+        -> std::optional<std::pair<mlir::Type, mlir::WalkResult>> {
+      llvm::SmallVector<mlir::Type, 4> CanonicalAlts;
+      for (mlir::TypeAttr Alt : T.getAlts())
+        CanonicalAlts.push_back(Replacer.replace(Alt.getValue()));
+      if (HasError)
+        return std::nullopt;
+      llvm::SmallVector<mlir::Type, 4> Alts;
+      std::string Error;
+      if (llvm::any_of(CanonicalAlts, nbdl_spec::isStdVariantType)) {
+        auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
+          [&](schir::SchirClang SchirClang) {
+            for (mlir::Type AltT : CanonicalAlts)
+              addFlatAlts(SchirClang, getSchirLoc(CurOp->getLoc()), AltT,
+                          Alts);
+            Error = SchirClang.ErrorMsg;
+          });
+        if (llvm::failed(SCResult))
+          Error = ErrorMsg;
+      } else {
+        Alts = std::move(CanonicalAlts);
+      }
+      if (!Error.empty()) {
+        CurOp->emitError("clang variant probe failed: ") << Error;
+        HasError = true;
+        return std::nullopt;
+      }
+      return std::make_pair(getStoreType(T.getContext(), Alts),
+                            mlir::WalkResult::skip());
+    });
 
   Root->walk([&](mlir::Operation* Op) {
     CurOp = Op;
@@ -1964,8 +2097,8 @@ public:
     PS.add<InferVisitResultType>(SchirClangOpt.get(), Ctx);
     PS.add<InferMatchEachArgType>(SchirClangOpt.get(), Ctx);
     PS.add<InferMatchIfThenArgType>(Ctx);
-    PS.add<InferLiftStoreType>(Ctx);
-    PS.add<InferExtractType>(Ctx);
+    PS.add<InferLiftStoreType>(SchirClangOpt.get(), Ctx);
+    PS.add<InferExtractType>(SchirClangOpt.get(), Ctx);
     PS.add<FlattenExtract>(Ctx);
     PS.add<InferGetType>(SchirClangOpt.get(), Ctx);
     PS.add<InferConstexprType>(SchirClangOpt.get(), Ctx);

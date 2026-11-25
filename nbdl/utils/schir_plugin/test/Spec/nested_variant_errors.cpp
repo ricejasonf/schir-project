@@ -1,0 +1,56 @@
+// RUN: not clang++ -std=c++26 -I %schir_module_path -I %nbdl_module_path \
+// RUN:   -fplugin=SchirClang.so -fsyntax-only %s 2>&1 | FileCheck %s
+
+//
+// Copyright Jason Rice 2026
+// Distributed under the Boost Software License, Version 1.0.
+// (See accompanying file LICENSE_1_0.txt or copy at
+// http://www.boost.org/LICENSE_1_0.txt)
+//
+
+#include <nbdl/spec.hpp>
+
+// Reject a store with a raw variant as an alternative.
+// CHECK: error: !nbdl.store cannot have a !nbdl.raw_variant as an alternative: '!nbdl.raw_variant<i32, f32>'
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir mlir) type))
+(type "!nbdl.store<!nbdl.raw_variant<i32, f32>>")
+}
+
+// Reject a raw variant with a raw variant as an alternative.
+// CHECK: error: !nbdl.raw_variant cannot have a !nbdl.raw_variant as an alternative: '!nbdl.raw_variant<i32, f32>'
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir mlir) type))
+(type "!nbdl.raw_variant<!nbdl.raw_variant<i32, f32>, i64>")
+}
+
+// Reject a raw variant with a duplicate type.
+// CHECK: error: !nbdl.raw_variant has a duplicate type: 'i32'
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir mlir) type))
+(type "!nbdl.raw_variant<i32, i32>")
+}
+
+// Reject a store with a std::variant as an alternative.
+// CHECK: error: !nbdl.store cannot have a std::variant as an alternative: '!nbdl.cpp<"std::variant<int, float>">'
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir mlir) type))
+(type "!nbdl.store<!nbdl.cpp<\"std::variant<int, float>\">>")
+}
+
+// Reject a raw variant with a std::variant as an alternative.
+// CHECK: error: !nbdl.raw_variant cannot have a std::variant as an alternative: '!nbdl.cpp<"std::variant<int, float>">'
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir mlir) type))
+(type "!nbdl.raw_variant<!nbdl.cpp<\"std::variant<int, float>\">, i64>")
+}

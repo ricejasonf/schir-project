@@ -126,16 +126,19 @@ ClosureOp getClosure(mlir::Value V);
 // Get the ReturnClosureOp that defines V or null if there is none.
 ReturnClosureOp getReturnClosure(mlir::Value V);
 
+// Return true if T is a !nbdl.cpp of a std::variant.
+bool isStdVariantType(mlir::Type T);
+
 // Get the type of the store that lifts a value of type T where a
-// !nbdl.raw_variant lifts to a store of its types.
+// !nbdl.raw_variant lifts to a store of its types and a std::variant
+// lifts to an unresolved store.
 StoreType getLiftedStoreType(mlir::Type T);
 
 // Get the ExtractOp whose callback V is or null if there is none.
 ExtractOp getExtractOfCallback(mlir::Value V);
 
 // Get the type that a visit on the callback of an extract passes
-// (unwrapping a store with a single alternative) or null if it is not
-// yet inferred or invalid.
+// or null if it is not yet inferred or invalid.
 mlir::Type getExtractedType(VisitOp Visit);
 
 // Check that each visit on a function within its own body (ie a

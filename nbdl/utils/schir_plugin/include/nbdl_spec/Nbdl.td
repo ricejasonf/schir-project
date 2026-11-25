@@ -79,11 +79,15 @@ def Nbdl_Store : TypeDef<Nbdl_Dialect, "Store", []> {
     is considered to be unknown.
 
     See Empty for explicitly zero alternatives.
+
+    An alternative is never a !nbdl.raw_variant since its types are
+    the alternatives.
   }];
 
   // Array of strings that are each a c++ typename.
   let parameters = (ins OptionalArrayRefParameter<"mlir::TypeAttr">:$alts);
   let assemblyFormat = "(`<` $alts^ `>`)?";
+  let genVerifyDecl = 1;
 
   let skipDefaultBuilders = 1;
   let builders = [
@@ -163,12 +167,14 @@ def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant"> {
   let mnemonic = "raw_variant";
   let description = [{
     Represent a raw value (not a store) that holds a value of one of
-    the distinct types in order.
+    the distinct types in order. A type is never a !nbdl.raw_variant
+    since its types would be alternatives of this one.
 
     For C++ targets, this maps to std::variant.
   }];
   let parameters = (ins ArrayRefParameter<"::mlir::Type">:$types);
   let assemblyFormat = "`<` $types `>`";
+  let genVerifyDecl = 1;
 }
 
 def Nbdl_Closure : TypeDef<Nbdl_Dialect, "Closure"> {
