@@ -55,16 +55,47 @@
 (type "!nbdl.raw_variant<!nbdl.cpp<\"nbdl::raw_variant<int, float>\">, i64>")
 }
 
-// Reject lifting a ::nbdl::raw_variant with a single alternative.
-using single_raw_variant_t =
-    nbdl::raw_variant<int, nbdl::raw_variant<int>>;
+// Reject a raw variant with a single type.
+// CHECK: error: !nbdl.raw_variant needs at least two types
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir mlir) type))
+(type "!nbdl.raw_variant<i32>")
+}
 
+// Reject a raw variant with no types.
+// CHECK: error: expected non-function type
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir mlir) type))
+(type "!nbdl.raw_variant<>")
+}
+
+using single_raw_variant_t = nbdl::raw_variant<int>;
+using duplicate_raw_variant_t = nbdl::raw_variant<int, int>;
+
+// Reject lifting a ::nbdl::raw_variant with a single alternative.
 // CHECK: error: (schir_scheme) nbdl inference passes failed
 // CHECK: nested_variant_errors.cpp:[[@LINE+5]]:22: note: (schir_scheme) clang variant probe failed: a ::nbdl::raw_variant needs at least two distinct alternatives
 #pragma schir_scheme
 {
 (import (nbdl spec))
 (define-fn single_raw_variant ((V : 'single_raw_variant_t)) -> ()
+  (match (lift-store V)
+    (else => (lambda (X) (return))))
+  (return))
+(finalize-module)
+}
+
+// Reject lifting a ::nbdl::raw_variant whose alternatives are one type.
+// CHECK: error: (schir_scheme) nbdl inference passes failed
+// CHECK: nested_variant_errors.cpp:[[@LINE+5]]:22: note: (schir_scheme) clang variant probe failed: a ::nbdl::raw_variant needs at least two distinct alternatives
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(define-fn duplicate_raw_variant ((V : 'duplicate_raw_variant_t)) -> ()
   (match (lift-store V)
     (else => (lambda (X) (return))))
   (return))

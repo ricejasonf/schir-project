@@ -354,6 +354,8 @@ llvm::LogicalResult nbdl_spec::StoreType::verify(
 llvm::LogicalResult nbdl_spec::RawVariantType::verify(
     llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,
     llvm::ArrayRef<mlir::Type> Types) {
+  if (Types.size() < 2)
+    return EmitError() << "!nbdl.raw_variant needs at least two types";
   for (auto [I, T] : llvm::enumerate(Types)) {
     if (llvm::failed(verifyFlatAlt(EmitError, "!nbdl.raw_variant", T)))
       return llvm::failure();

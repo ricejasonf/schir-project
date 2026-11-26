@@ -167,8 +167,9 @@ def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant"> {
   let mnemonic = "raw_variant";
   let description = [{
     Represent a raw value (not a store) that holds a value of one of
-    the distinct types in order. A type is never a !nbdl.raw_variant
-    since its types would be alternatives of this one.
+    at least two distinct types in order. None of its types is a
+    !nbdl.raw_variant or a ::nbdl::raw_variant, since the types of a
+    nested variant would be alternatives of this one.
 
     For C++ targets, this maps to ::nbdl::raw_variant.
   }];

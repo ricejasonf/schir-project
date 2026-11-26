@@ -1116,12 +1116,14 @@ struct InferExtractType : OpRewriteSchirClang<nbdl_spec::ExtractOp> {
 
     mlir::MLIRContext* Ctx = Op.getContext();
     mlir::Type NewT;
-    if (Types.empty())
+    if (Types.empty()) {
+      Op.emitError("extract yields the empty type");
       NewT = nbdl_spec::EmptyType::get(Ctx);
-    else if (Types.size() == 1)
+    } else if (Types.size() == 1) {
       NewT = Types.front();
-    else
+    } else {
       NewT = nbdl_spec::RawVariantType::get(Ctx, Types);
+    }
     Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewT); });
     return llvm::success();
   }

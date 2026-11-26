@@ -30,6 +30,8 @@ struct kind_sink {
 
 using nested_t = std::variant<std::variant<int, float>, double>;
 using raw_two_t = nbdl::raw_variant<int, float>;
+using raw_nested_t = nbdl::raw_variant<int, nbdl::raw_variant<float, double>>;
+using raw_overlap_t = nbdl::raw_variant<int, nbdl::raw_variant<int, float>>;
 
 // Hold a nested std::variant as a member.
 struct nested_holder {
@@ -62,7 +64,9 @@ inline int dec(int N) { return N - 1; }
             match_cpp_variant
             match_cpp_variant_member
             extract_cpp_variant
-            extract_raw_variant)
+            extract_raw_variant
+            match_raw_nested
+            match_raw_overlap)
 
 ; // Extract a value of a single type.
 ; // CHECK-LABEL: func.func @"::foo::extract_one"
@@ -259,6 +263,27 @@ inline int dec(int N) { return N - 1; }
   (return (extract (yield)
             (match-if B (visit yield V) (visit yield C)))))
 
+; // Lift a nested C++ raw variant to a store of the flat alternatives.
+; // CHECK-LABEL: func.func @"::foo::match_raw_nested"
+; // CHECK: "nbdl.lift_store"
+; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
+; // CHECK-SAME: !nbdl.cpp<"double">>
+(define-fn match_raw_nested ((Sink : 'foo::kind_sink)
+                             (V : 'foo::raw_nested_t)) -> ()
+  (match (lift-store V)
+    (else => (lambda (X) (visit Sink X))))
+  (return))
+
+; // Lift a nested C++ raw variant with a repeated type to the distinct types.
+; // CHECK-LABEL: func.func @"::foo::match_raw_overlap"
+; // CHECK: "nbdl.lift_store"
+; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
+(define-fn match_raw_overlap ((Sink : 'foo::kind_sink)
+                              (V : 'foo::raw_overlap_t)) -> ()
+  (match (lift-store V)
+    (else => (lambda (X) (visit Sink X))))
+  (return))
+
 ; // Inline a nested extract whose visit is in a nested block.
 ; // CHECK-LABEL: func.func @"::foo::extract_nested_block"
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"double">>
@@ -270,25 +295,6 @@ inline int dec(int N) { return N - 1; }
   (return (extract (outer)
             (let ((X (extract (inner) (visit inner I))))
               (match-if B (visit outer X) (visit outer D))))))
-
-; // Extract the empty type when the callback is never visited.
-; // CHECK-LABEL: func.func @extract_none
-; // CHECK-SAME: -> !nbdl.empty
-; // CHECK: "nbdl.construct"() : () -> !nbdl.empty
-(define-fn extract_none ((Sink : 'foo::kind_sink)) -> (!nbdl.unknown)
-  (return (extract (yield) (visit Sink 1))))
-
-; // Keep a nested extract of the empty type as an alternative.
-; // CHECK-LABEL: func.func @extract_nested_none
-; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.empty, !nbdl.cpp<"int">>
-; // CHECK: "nbdl.construct"() : () -> !nbdl.raw_variant
-; // CHECK: "nbdl.construct"() : () -> !nbdl.empty
-(define-fn extract_nested_none ((Sink : 'foo::kind_sink) (B : 'int)
-                                (I : 'int)) -> (!nbdl.unknown)
-  (return (extract (outer)
-            (match-if B
-              (visit outer (extract (inner) (visit Sink 1)))
-              (visit outer I)))))
 
 ; // Define a struct member whose type is inferred from an extract.
 ; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "holder_s"}>
@@ -342,6 +348,19 @@ int main() {
   SCHIR_ASSERT(std::get<float>(Flat) == 2.0f);
   Flat = foo::extract_raw_variant(false, foo::raw_two_t(2.0f), 'c');
   SCHIR_ASSERT(std::get<char>(Flat) == 'c');
+
+  int RawKind = 0;
+  foo::match_raw_nested(foo::kind_sink{&RawKind}, foo::raw_nested_t(1));
+  SCHIR_ASSERT(RawKind == 1);
+  foo::match_raw_nested(foo::kind_sink{&RawKind},
+      foo::raw_nested_t(nbdl::raw_variant<float, double>(3.0)));
+  SCHIR_ASSERT(RawKind == 3);
+  foo::match_raw_overlap(foo::kind_sink{&RawKind},
+      foo::raw_overlap_t(nbdl::raw_variant<int, float>(2.0f)));
+  SCHIR_ASSERT(RawKind == 2);
+  foo::match_raw_overlap(foo::kind_sink{&RawKind},
+      foo::raw_overlap_t(nbdl::raw_variant<int, float>(4)));
+  SCHIR_ASSERT(RawKind == 1);
 
   Two = foo::extract_nested_variant(true, 1, 2.0f);
   SCHIR_ASSERT(std::get<int>(Two) == 1);

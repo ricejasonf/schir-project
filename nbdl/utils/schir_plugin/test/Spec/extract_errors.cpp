@@ -4,6 +4,12 @@
 // RUN: clang++ -std=c++26 -I %schir_module_path -I %nbdl_module_path \
 // RUN:   -fplugin=SchirClang.so \
 // RUN:   -DTEST_SEQUENCED_MATCH_FN -fsyntax-only -Xclang -verify %s
+// RUN: clang++ -std=c++26 -I %schir_module_path -I %nbdl_module_path \
+// RUN:   -fplugin=SchirClang.so \
+// RUN:   -DTEST_NEVER_VISITED -fsyntax-only -Xclang -verify %s
+// RUN: clang++ -std=c++26 -I %schir_module_path -I %nbdl_module_path \
+// RUN:   -fplugin=SchirClang.so \
+// RUN:   -DTEST_NESTED_NEVER_VISITED -fsyntax-only -Xclang -verify %s
 
 #include <nbdl/spec.hpp>
 
@@ -41,6 +47,34 @@ struct sink {
 (define-fn sequenced_match_fn ((Sink : 'foo::sink) (I : 'int))
     -> (!nbdl.unknown)
   (return (extract (yield) (visit yield_logged yield Sink I))))
+(finalize-module)
+}
+#endif
+
+#ifdef TEST_NEVER_VISITED
+// expected-note@+6 {{extract yields the empty type}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(export-cpp never_visited)
+(define-fn never_visited ((Sink : 'foo::sink)) -> (!nbdl.unknown)
+  (return (extract (yield) (visit Sink 1))))
+(finalize-module)
+}
+#endif
+
+#ifdef TEST_NESTED_NEVER_VISITED
+// expected-note@+9 {{extract yields the empty type}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(export-cpp nested_never_visited)
+(define-fn nested_never_visited ((Sink : 'foo::sink) (B : 'int) (I : 'int))
+    -> (!nbdl.unknown)
+  (return (extract (outer)
+            (match-if B
+              (visit outer (extract (inner) (visit Sink 1)))
+              (visit outer I)))))
 (finalize-module)
 }
 #endif
