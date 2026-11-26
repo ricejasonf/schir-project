@@ -58,6 +58,10 @@ struct NbdlMappableToCpp : schir::MappableToCpp {
       return getCppTypename(Tag.getType().getValue(), Result);
     else if (auto RVT = dyn_cast<nbdl_spec::RawVariantType>(T))
       return getVariantCppTypename(RVT, Result);
+    // Map a struct that is visible to C++ to its qualified name.
+    else if (auto StructT = dyn_cast<nbdl_spec::StructType>(T);
+             StructT && StructT.getCpp())
+      OS << StructT.getName().getValue();
     // Map a placeholder to a forwarding reference
     // (ie a parameter of an abbreviated function template.)
     else if (isa<nbdl_spec::UnknownType>(T))
@@ -484,18 +488,18 @@ void nbdl_spec_cpp_alias_type(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateAny<mlir::Type>(Result));
 }
 
-// Create a !nbdl.struct type from the string-like symbol name
-// of a struct.
-// (struct-type sym-name)
+// Create the !nbdl.struct type of a nbdl.define_struct.
+// (struct-type op)
 void nbdl_spec_struct_type(schir::Context& C, schir::ValueRefs Args) {
   if (Args.size() != 1)
     return C.RaiseError("invalid arity");
-  llvm::StringRef SymName = Args[0].getStringRef();
-  if (SymName.empty())
-    return C.RaiseError("expecting nonempty string-like: {}", Args[0]);
+  auto Def = dyn_cast_or_null<nbdl_spec::DefineStructOp>(
+      dyn_cast<mlir::Operation>(Args.front()));
+  if (!Def)
+    return C.RaiseError("expecting nbdl.define_struct: {}", Args.front());
   mlir::MLIRContext* Ctx = C.MLIRContext.get();
   mlir::Type Result = nbdl_spec::StructType::get(Ctx,
-      mlir::FlatSymbolRefAttr::get(Ctx, SymName));
+      mlir::FlatSymbolRefAttr::get(Ctx, Def.getSymName()), Def.getCpp());
   C.Cont(C.CreateAny<mlir::Type>(Result));
 }
 
@@ -608,6 +612,19 @@ void nbdl_spec_is_define_struct(schir::Context& C, schir::ValueRefs Args) {
   if (!Op)
     return C.RaiseError("expecting mlir.operation: {}", Args.front());
   C.Cont(schir::Bool(isa<nbdl_spec::DefineStructOp>(Op)));
+}
+
+// Return true if the mlir.operation is a nbdl.define_struct
+// that declare-cpp forward declared.
+void nbdl_spec_is_forward_declared_struct(schir::Context& C,
+                                          schir::ValueRefs Args) {
+  if (Args.size() != 1)
+    return C.RaiseError("invalid arity");
+  auto* Op = dyn_cast<mlir::Operation>(Args.front());
+  if (!Op)
+    return C.RaiseError("expecting mlir.operation: {}", Args.front());
+  C.Cont(schir::Bool(isa<nbdl_spec::DefineStructOp>(Op) &&
+                     Op->hasAttr(nbdl_spec::ForwardDeclaredAttrName)));
 }
 
 // Get the list of the types of the members of a nbdl.define_struct

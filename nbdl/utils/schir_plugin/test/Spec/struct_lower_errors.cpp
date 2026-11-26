@@ -26,7 +26,7 @@
 }
 
 // Lower a struct that is exported to C++.
-// expected-note@+8 {{type requires C++ and cannot be lowered: '!nbdl.cpp<"visible_s">'}}
+// expected-note@+8 {{struct ::visible_s is visible to C++ and cannot be lowered}}
 #pragma schir_scheme
 {
 (import (nbdl spec))

@@ -143,6 +143,11 @@ class LowerableTypeChecker {
     if (!Inserted)
       return Itr->second;
     llvm::StringRef Name = T.getName().getValue();
+    if (T.getCpp()) {
+      mlir::emitError(Loc, "struct ") << Name
+        << " is visible to C++ and cannot be lowered";
+      return false;
+    }
     auto Def = M.lookupSymbol<nbdl_spec::DefineStructOp>(T.getName());
     if (!Def) {
       mlir::emitError(Loc, "struct is not defined: ") << Name;

@@ -166,6 +166,28 @@ public:
     Irritant = Op;
   }
 
+  // Set an error if a type of Op, or of an operation in its regions if
+  // CheckBody is true, contains a struct that is not visible to C++.
+  void CheckLowerableStructs(mlir::Operation* Op, bool CheckBody) {
+    auto Check = [&](mlir::Operation* User, mlir::Type T) {
+      if (nbdl_spec::StructType StructT =
+            nbdl_spec::findLowerableStruct(T))
+        SetError(("lowerable struct cannot be used by C++: " +
+                  StructT.getName().getValue()).str(), User);
+    };
+    if (auto FuncOp = dyn_cast<mlir::func::FuncOp>(Op))
+      Check(Op, FuncOp.getFunctionType());
+    if (!CheckBody)
+      return;
+    Op->walk([&](mlir::Operation* Nested) {
+      for (mlir::Type T : Nested->getResultTypes())
+        Check(Nested, T);
+      for (mlir::Region& R : Nested->getRegions())
+        for (mlir::BlockArgument Arg : R.getArguments())
+          Check(Nested, Arg.getType());
+    });
+  }
+
   void SetErrorV(llvm::StringRef Msg, mlir::Value V) {
     mlir::Operation* Op = V.getDefiningOp();
     if (!Op) {
@@ -1078,10 +1100,32 @@ public:
 
   using NbdlSpecWriter<DefineStructWriter>::NbdlSpecWriter;
 
+  // Define a complete struct or forward declare an incomplete one
+  // marking it with ForwardDeclaredAttrName.
+  void DeclareDefineStruct(DefineStructOp Op) {
+    if (Op.isExternal() || Op.isComplete())
+      return VisitDefineStruct(Op);
+    SetLoc(Op.getLoc());
+    auto ContOp = getContOp(Op);
+    if (!ContOp)
+      return;
+    mlir::Value Result = StripStoreCasts(ContOp.getArg());
+    llvm::StringRef ClassKey = isa_and_nonnull<UnitOp>(Result.getDefiningOp())
+      ? "struct" : "class";
+    OS << ClassKey << ' ' << DropNamespacePrefix(Op.getSymName()) << ";\n";
+    Flush();
+    Op->setAttr(ForwardDeclaredAttrName,
+                mlir::UnitAttr::get(Op.getContext()));
+  }
+
   void VisitDefineStruct(DefineStructOp Op) {
     // Skip externally defined structs.
     if (Op.isExternal())
       return;
+    if (std::optional<llvm::StringRef> Member = Op.findIncompleteMember())
+      return SetError(("struct " + Op.getSymName() +
+                       " has a member whose type is not inferred: " +
+                       *Member).str(), Op);
 
     SetLoc(Op.getLoc());
     ValueMapScope Scope(ValueMap);
@@ -1302,19 +1346,28 @@ translate_cpp(schir::LexerWriterFnRef LexerWriter, mlir::Operation* Op,
     FuncWriter Writer(LexerWriter);
     Writer.IsDeclaration = Mode != TranslateMode::Definition;
     Writer.IsLLVMWrapper = Mode == TranslateMode::LLVMWrapper;
-    Writer.Visit(Op);
+    Writer.CheckLowerableStructs(Op,
+        /*CheckBody=*/Mode == TranslateMode::Definition);
+    if (!Writer.CheckError())
+      Writer.Visit(Op);
+    Writer.Commit();
+    return std::make_tuple(std::move(Writer.ErrMsg),
+                           Writer.ErrLoc, Writer.Irritant);
+  } else if (auto DefineStructOp = dyn_cast<nbdl_spec::DefineStructOp>(Op);
+             DefineStructOp && Mode != TranslateMode::LLVMWrapper) {
+    DefineStructWriter Writer(LexerWriter);
+    Writer.CheckLowerableStructs(Op, /*CheckBody=*/true);
+    if (!Writer.CheckError() && Mode == TranslateMode::Declaration)
+      Writer.DeclareDefineStruct(DefineStructOp);
+    else if (!Writer.CheckError())
+      Writer.VisitDefineStruct(DefineStructOp);
     Writer.Commit();
     return std::make_tuple(std::move(Writer.ErrMsg),
                            Writer.ErrLoc, Writer.Irritant);
   } else if (Mode != TranslateMode::Definition) {
-    return std::make_tuple(std::string("only functions may be declared"),
+    return std::make_tuple(std::string("only functions and structs may be"
+                                       " declared"),
                 static_cast<schir::SourceLocationEncoding*>(nullptr), Op);
-  } else if (auto DefineStructOp = dyn_cast<nbdl_spec::DefineStructOp>(Op)) {
-    DefineStructWriter Writer(LexerWriter);
-    Writer.VisitDefineStruct(DefineStructOp);
-    Writer.Commit();
-    return std::make_tuple(std::move(Writer.ErrMsg),
-                           Writer.ErrLoc, Writer.Irritant);
   } else if (auto ContextOp = dyn_cast<nbdl_spec::ContextOp>(Op)) {
     ContextWriter Writer(LexerWriter);
     Writer.VisitContext(ContextOp);
@@ -1343,7 +1396,7 @@ writeVisitExpr(nbdl_spec::VisitOp Op, llvm::raw_ostream& OS) {
     if (auto ST = dyn_cast<StoreType>(T); ST && ST.getAlts().size() == 1)
       T = ST.getAlts().front().getValue();
     llvm::SmallString<64> Typename;
-    if (isa<CppType, RawVariantType>(T) &&
+    if (isa<CppType, RawVariantType, StructType>(T) &&
         schir::MappableToCpp::lookup(T, Typename))
       Writer.SetLocalVal(Writer.StripStoreCasts(Arg),
           "::nbdl::detail::declval<" + Typename + "&>()");

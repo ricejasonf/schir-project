@@ -5,7 +5,7 @@
 
 // expected-note@* {{error raised here}}
 
-// expected-error@+10 {{parameter type is not mappable to C++}}
+// expected-error@+10 {{lowerable struct cannot be used by C++: param_s}}
 #pragma schir_scheme
 {
 (import (nbdl spec)
@@ -20,7 +20,7 @@
 (finalize-module)
 }
 
-// expected-error@+7 {{result type is not mappable to C++}}
+// expected-error@+7 {{lowerable struct cannot be used by C++: result_s}}
 #pragma schir_scheme
 {
 (import (nbdl spec))
@@ -32,7 +32,7 @@
 (finalize-module)
 }
 
-// expected-error@+8 {{type is not mappable to C++}}
+// expected-error@+8 {{lowerable struct cannot be used by C++: body_s}}
 #pragma schir_scheme
 {
 (import (nbdl spec))

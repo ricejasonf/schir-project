@@ -188,7 +188,7 @@ struct int_sum_sink {
 ; // but the callee is still visible through the store so the visit
 ; // of the continuation is lowered to a call.
 ; // CHECK-LABEL: func.func @"::foo::store_sum_func_name"
-; // CHECK-SAME: (%arg0: !nbdl.cpp<"foo::context">) {
+; // CHECK-SAME: (%arg0: !nbdl.struct<@"::foo::context", cpp>) {
 ; // CHECK-NOT: "nbdl.func_name"() <{name = @sum_foo_bar}>
 ; // CHECK: [[SUM:%[0-9]+]] = "nbdl.visit"
 ; // CHECK-SAME: -> !nbdl.cpp<"int">

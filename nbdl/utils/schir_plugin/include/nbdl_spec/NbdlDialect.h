@@ -42,6 +42,11 @@ void registerValueAccess(mlir::DialectRegistry& Registry);
 // function type before lowering to LLVM.
 inline constexpr llvm::StringLiteral CAdapterAttrName = "nbdl.c_adapter";
 
+// Mark a C++-visible struct whose C++ class is only declared until its
+// definition is written after inference.
+inline constexpr llvm::StringLiteral ForwardDeclaredAttrName =
+  "nbdl.forward_declared";
+
 // The attribute that marks a function to become the entry point of a
 // shader in the nbdl-to-spirv pass. Its value is a dictionary of the
 // entry point name, execution model, and the interface variable of each
@@ -132,6 +137,13 @@ FuncNameOp getFuncName(mlir::Value V);
 
 // Look up the DefineStructOp of a struct type in the module of From.
 DefineStructOp lookupStruct(mlir::Operation* From, StructType T);
+
+// Get the C++ typename of a struct type that has a C++ definition
+// or an empty string if it has none.
+std::string getDefinedStructCppTypename(mlir::Operation* From, StructType T);
+
+// Find the first struct in T that is not visible to C++.
+StructType findLowerableStruct(mlir::Type T);
 
 // Get the ClosureOp that defines V or null if V is not a closure.
 ClosureOp getClosure(mlir::Value V);

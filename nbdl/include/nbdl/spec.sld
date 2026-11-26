@@ -36,6 +36,8 @@
       (load-builtin "nbdl_run_inference_passes"))
     (define define-struct-op?
       (load-builtin "nbdl_spec_is_define_struct"))
+    (define forward-declared-struct-op?
+      (load-builtin "nbdl_spec_is_forward_declared_struct"))
     (define nbdl_spec_type_to_cpp_type
       (load-builtin "nbdl_spec_type_to_cpp_type"))
     (define nbdl_spec_cpp_alias_type
@@ -270,10 +272,14 @@
       (set! FinalizeShaders
         (%begin-shader-backend ShaderOps
                                (%filter-exports ShaderOps lower-op?)))
+      ;; Define each struct or forward declare one with inferred members.
       (%finalize-exports CppOps define-struct-op?
-                         (emit-cpp Module translate-cpp))
+                         (emit-cpp Module declare-cpp))
       ;; Infer types and simplify operations.
       (run-inference-passes Module)
+      ;; Define each struct that is forward declared.
+      (%finalize-exports CppOps forward-declared-struct-op?
+                         (emit-cpp Module translate-cpp))
       (%finalize-exports CppOps %function-op?
                          (emit-cpp Module declare-cpp))
       ;; Functions lowered to LLVM are called from C++ via wrappers.
@@ -763,9 +769,14 @@
                (syntax-source-loc Name)
                'Name
                (length '(InitParams ...))
+               (%export-cpp-name? 'Name)
                (lambda (ProcessBody InitParams ...)
                  ;; Ensure nonempty lambda.
                  (ProcessBody StoreFunctionalN) ... #t)))))))
+
+    ;; Return #t if the symbol Name is exported to C++.
+    (define (%export-cpp-name? Name)
+      (and (memq Name export-cpp-names) #t))
 
     ;; Convert a definition name to a symbol.
     (define (%name->symbol Name)
@@ -776,24 +787,32 @@
 
     ;; Create a nbdl.define_struct as a top level operation whose body
     ;; calls BodyProc with ProcessBody and the init params.
-    (define (%define-struct-op Loc Name InitParamCount BodyProc)
+    (define (%define-struct-op Loc Name InitParamCount CppVisible BodyProc)
       (top-level-op
         Loc
         Name
         (lambda (SymName)
-          (create-op*
-            "nbdl.define_struct"
-            Loc
-            (list (list "sym_name" (string-attr SymName)))
-            '()
-            '()
+          (define Attrs
+            (if CppVisible
+              (list (list "sym_name" (string-attr SymName))
+                    (list "cpp" (unit-attr)))
+              (list (list "sym_name" (string-attr SymName)))))
+          ; TODO Give create-op* more explicit inputs perhaps with records.
+          (define Regions
             (list
               (list (make-list InitParamCount !nbdl.unknown)
                     (lambda Params
                       (define-store-aux
                         Loc
                         (lambda (ProcessBody)
-                          (apply BodyProc ProcessBody Params))))))))))
+                          (apply BodyProc ProcessBody Params)))))))
+          (create-op*
+            "nbdl.define_struct"
+            Loc
+            Attrs
+            '()
+            '()
+            Regions))))
 
     ;; Create the StoreFunctional of a struct member
     ;; (Key Store) or (Key Store KeyLoc) where Key is a member name.
@@ -824,16 +843,16 @@
           Loc
           Sym
           InitParamCount
+          (%export-cpp-name? Sym)
           (lambda (ProcessBody . Params)
             (for-each
               (lambda (Member)
                 (ProcessBody (%struct-member Loc Member)))
               (apply MembersProc Params)))))
-      (define CppVisible (and (memq Sym export-cpp-names) #t))
-      (unless CppVisible
+      (unless (%export-cpp-name? Sym)
         (set! %lowerable-struct-ops
           (cons DefineStructOp %lowerable-struct-ops)))
-      (make-named-struct (top-level-name Sym) DefineStructOp CppVisible))
+      (make-named-struct (top-level-name Sym) DefineStructOp))
 
     ;; Define a struct where each key is a member name.
     (define-syntax define-struct
@@ -864,39 +883,34 @@
     (define (named-store->cpp NamedStore)
       (!cpp (named-store-sym-name NamedStore)))
 
-    ;; Denote the name of a struct defined via define-struct
-    ;; where CppVisible is true if it is exported to C++.
+    ;; Denote the name of a struct defined via define-struct.
     (define-record-type <named-struct>
-      (%make-named-struct SymName DefineStructOp CppVisible Module)
+      (%make-named-struct SymName DefineStructOp Module)
       named-struct?
       (SymName named-struct-sym-name)
       (DefineStructOp named-struct-op)
-      (CppVisible named-struct-cpp-visible?)
       (Module named-struct-module))
 
-    (define (make-named-struct SymbolName DefineStructOp CppVisible)
-      (%make-named-struct SymbolName DefineStructOp CppVisible
-                          (%main-module)))
+    (define (make-named-struct SymbolName DefineStructOp)
+      (%make-named-struct SymbolName DefineStructOp (%main-module)))
 
     ;; Get the types of the members of a named-struct in order of definition.
     (define (struct-member-types NamedStruct)
       (nbdl_spec_struct_member_types (named-struct-op NamedStruct)))
 
-    ;; Map a named-struct to a C++ type if it is visible to C++
-    ;; or to a !nbdl.struct type otherwise.
+    ;; Map a named-struct to a !nbdl.struct type.
     ;; Raise errors at Loc unless it is #f.
     (define (named-struct->type NamedStruct Loc)
       (define SymName (named-struct-sym-name NamedStruct))
       (define Module (named-struct-module NamedStruct))
       (define Message "struct is not defined: {}")
       (cond
-        ((named-struct-cpp-visible? NamedStruct) (!cpp SymName))
         ;; Reject a struct that is not in the module.
         ((and (not (eq? Module main-module)) Loc)
          (error-with-loc Loc Message SymName))
         ((not (eq? Module main-module))
          (error Message SymName))
-        (else (nbdl_spec_struct_type SymName))))
+        (else (nbdl_spec_struct_type (named-struct-op NamedStruct)))))
 
     (define (build-struct-name Loc NamedStruct)
       (define Name (named-struct-sym-name NamedStruct))

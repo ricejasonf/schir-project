@@ -107,6 +107,46 @@ nbdl_spec::DefineStructOp nbdl_spec::lookupStruct(mlir::Operation* From,
   return M.lookupSymbol<DefineStructOp>(T.getName());
 }
 
+// Parse !nbdl.struct<@S> or !nbdl.struct<@S, cpp>.
+mlir::Type nbdl_spec::StructType::parse(mlir::AsmParser& Parser) {
+  mlir::FlatSymbolRefAttr Name;
+  if (Parser.parseLess() || Parser.parseAttribute(Name))
+    return {};
+  bool Cpp = mlir::succeeded(Parser.parseOptionalComma());
+  if ((Cpp && Parser.parseKeyword("cpp")) || Parser.parseGreater())
+    return {};
+  return get(Parser.getContext(), Name, Cpp);
+}
+
+void nbdl_spec::StructType::print(mlir::AsmPrinter& Printer) const {
+  Printer << '<';
+  Printer.printAttribute(getName());
+  if (getCpp())
+    Printer << ", cpp";
+  Printer << '>';
+}
+
+std::string nbdl_spec::getDefinedStructCppTypename(mlir::Operation* From,
+                                                   StructType T) {
+  if (!T.getCpp())
+    return {};
+  DefineStructOp Def = lookupStruct(From, T);
+  if (!Def || Def->hasAttr(ForwardDeclaredAttrName))
+    return {};
+  return Def.getSymName().str();
+}
+
+nbdl_spec::StructType nbdl_spec::findLowerableStruct(mlir::Type T) {
+  StructType Result;
+  T.walk([&](StructType StructT) {
+    if (StructT.getCpp())
+      return mlir::WalkResult::advance();
+    Result = StructT;
+    return mlir::WalkResult::interrupt();
+  });
+  return Result;
+}
+
 mlir::Value nbdl_spec::DefineStructOp::lookupMember(llvm::StringRef Name) {
   if (isExternal())
     return nullptr;
@@ -142,6 +182,81 @@ nbdl_spec::DefineStructOp::getMembers() {
   // Order the members by definition.
   std::reverse(Members.begin(), Members.end());
   return Members;
+}
+
+// Return true if T is unresolved or contains a struct in Visiting
+// or an incomplete struct.
+static bool isIncompleteType(
+    mlir::Operation* From, mlir::Type T,
+    llvm::SmallPtrSetImpl<mlir::Operation*>& Visiting);
+
+// Find the first incomplete member of Def treating each struct
+// in Visiting as incomplete.
+static std::optional<llvm::StringRef> findIncompleteMember(
+    nbdl_spec::DefineStructOp Def,
+    llvm::SmallPtrSetImpl<mlir::Operation*>& Visiting) {
+  if (Def.isExternal())
+    return std::nullopt;
+  auto Cont = llvm::dyn_cast<nbdl_spec::ContOp>(
+      Def.getBody().front().getTerminator());
+  if (!Cont)
+    return std::nullopt;
+  // Get each composed value with its member name (if it has one) or the
+  // value of a struct that is not composed (ie a strong alias.)
+  llvm::SmallVector<std::pair<llvm::StringRef, mlir::Value>, 4> Members;
+  mlir::Value Store = Cont.getArg();
+  while (auto SC = Store.getDefiningOp<nbdl_spec::StoreComposeOp>()) {
+    mlir::Value Key = SC.getKey();
+    auto MN = Key ? Key.getDefiningOp<nbdl_spec::MemberNameOp>()
+                  : nbdl_spec::MemberNameOp();
+    Members.emplace_back(MN ? MN.getName() : llvm::StringRef(), SC.getLhs());
+    Store = SC.getRhs();
+  }
+  if (Members.empty())
+    Members.emplace_back(llvm::StringRef(), Store);
+  std::reverse(Members.begin(), Members.end());
+  Visiting.insert(Def);
+  std::optional<llvm::StringRef> Result;
+  for (auto [Name, Member] : Members) {
+    mlir::Type T = Member.getType();
+    if (auto Lift = Member.getDefiningOp<nbdl_spec::LiftStoreOp>())
+      T = Lift.getValue().getType();
+    if (isIncompleteType(Def, T, Visiting)) {
+      Result = Name;
+      break;
+    }
+  }
+  Visiting.erase(Def);
+  return Result;
+}
+
+static bool isIncompleteType(
+    mlir::Operation* From, mlir::Type T,
+    llvm::SmallPtrSetImpl<mlir::Operation*>& Visiting) {
+  auto IsIncomplete = [&](mlir::Type SubT) {
+    if (schir_common::isPlaceholder(SubT))
+      return true;
+    if (auto ST = llvm::dyn_cast<nbdl_spec::StoreType>(SubT))
+      return ST.getAlts().empty();
+    auto StructT = llvm::dyn_cast<nbdl_spec::StructType>(SubT);
+    if (!StructT)
+      return false;
+    nbdl_spec::DefineStructOp Def = nbdl_spec::lookupStruct(From, StructT);
+    if (!Def)
+      return false;
+    return Visiting.contains(Def) ||
+           findIncompleteMember(Def, Visiting).has_value();
+  };
+  return T.walk([&](mlir::Type SubT) {
+    return IsIncomplete(SubT) ? mlir::WalkResult::interrupt()
+                              : mlir::WalkResult::advance();
+  }).wasInterrupted();
+}
+
+std::optional<llvm::StringRef>
+nbdl_spec::DefineStructOp::findIncompleteMember() {
+  llvm::SmallPtrSet<mlir::Operation*, 4> Visiting;
+  return ::findIncompleteMember(*this, Visiting);
 }
 
 // Get the value that a closure (possibly lifted to a store) is from.

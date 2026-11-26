@@ -57,9 +57,9 @@ struct int_sink {
 ; // Lift a constructed struct to a store to use it as the root of a path.
 ; // CHECK-LABEL: func.func @"::foo::make_point_y"
 ; // CHECK: [[POINT:%[0-9]+]] = "nbdl.construct"
-; // CHECK-SAME: -> !nbdl.cpp<"foo::point">
+; // CHECK-SAME: -> !nbdl.struct<@"::foo::point", cpp>
 ; // CHECK-NEXT: [[STORE:%[0-9]+]] = "nbdl.lift_store"([[POINT]])
-; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"foo::point">>
+; // CHECK-SAME: -> !nbdl.store<!nbdl.struct<@"::foo::point", cpp>>
 ; // CHECK: "nbdl.get"([[STORE]],
 (define-fn make_point_y ((Sink : 'foo::int_sink)) -> ()
   (visit Sink (get (lift-store (construct point 3 4)) '.y))

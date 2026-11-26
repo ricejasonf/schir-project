@@ -135,11 +135,11 @@ def Nbdl_FuncName : TypeDef<Nbdl_Dialect, "FuncName"> {
 def Nbdl_Struct : TypeDef<Nbdl_Dialect, "Struct"> {
   let mnemonic = "struct";
   let description = [{
-    Represent an instance of a struct defined by a DefineStructOp
-    that is not visible to C++.
+    Represent an instance of a struct defined by a DefineStructOp.
+    Mark a struct that is visible to C++ with `cpp`.
   }];
-  let parameters = (ins "::mlir::FlatSymbolRefAttr":$name);
-  let assemblyFormat = "`<` $name `>`";
+  let parameters = (ins "::mlir::FlatSymbolRefAttr":$name, "bool":$cpp);
+  let hasCustomAssemblyFormat = 1;
 }
 
 def Nbdl_StructName : TypeDef<Nbdl_Dialect, "StructName"> {
@@ -476,10 +476,15 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
     Use ContOp to terminate and finalized the object.
     If ContOp receives the body argument directly then the
     created type is a Tag.
+
+    Mark a struct that is visible to C++ with `cpp`. We assume the semantics
+    implemented by the struct are defined completely within the IR such that
+    any manual definitions in C++ using the generated name like
+    `match_impl<sym_name>` will have unspecified behaviour.
   }];
 
   let regions = (region AnyRegion:$body);
-  let arguments = (ins StrAttr:$sym_name);
+  let arguments = (ins StrAttr:$sym_name, UnitAttr:$cpp);
   let results = (outs);
   let extraClassDeclaration = [{
     bool isExternal() { return getBody().empty(); }
@@ -491,6 +496,12 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
     // Get the name and value of each member in order of definition.
     ::llvm::SmallVector<std::pair<::llvm::StringRef, ::mlir::Value>, 4>
     getMembers();
+
+    // Get the name of the first member whose type is unresolved or
+    // contains an incomplete struct, or nullopt if there is none.
+    ::std::optional<::llvm::StringRef> findIncompleteMember();
+
+    bool isComplete() { return !findIncompleteMember(); }
   }];
 }
 

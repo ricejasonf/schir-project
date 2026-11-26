@@ -238,22 +238,39 @@ mlir::Type getSingleAlt(mlir::Value V) {
   return getSingleAltT(V.getType());
 }
 
-// Get the C++ typename of a C++ type, a raw variant that maps to C++,
-// or a store with a single alternative of either.
-std::string getCppTypenameT(mlir::Type T) {
+// Get the C++ typename of a C++ type, a struct with a C++ definition,
+// a raw variant that maps to C++, or a store with a single alternative
+// of any of these, looking up structs in the module of From.
+std::string getCppTypenameT(mlir::Type T, mlir::Operation* From) {
   if (auto ST = dyn_cast<nbdl_spec::StoreType>(T))
     T = getSingleAltT(ST);
   if (auto CT = dyn_cast_or_null<nbdl_spec::CppType>(T))
     return CT.getCppTypename().str();
+  if (auto StructT = dyn_cast_or_null<nbdl_spec::StructType>(T))
+    return nbdl_spec::getDefinedStructCppTypename(From, StructT);
+  auto RVT = dyn_cast_or_null<nbdl_spec::RawVariantType>(T);
+  if (!RVT)
+    return {};
+  // Require every struct in the variant to have a C++ definition.
+  bool HasUndefinedStruct = RVT.walk([&](nbdl_spec::StructType StructT) {
+    return nbdl_spec::getDefinedStructCppTypename(From, StructT).empty()
+      ? mlir::WalkResult::interrupt() : mlir::WalkResult::advance();
+  }).wasInterrupted();
   llvm::SmallString<64> Typename;
-  if (isa_and_nonnull<nbdl_spec::RawVariantType>(T) &&
-      schir::MappableToCpp::lookup(T, Typename))
+  if (!HasUndefinedStruct && schir::MappableToCpp::lookup(T, Typename))
     return Typename.str().str();
   return {};
 }
 
+// Get the operation that V is defined in.
+mlir::Operation* getScopeOp(mlir::Value V) {
+  if (mlir::Operation* Op = V.getDefiningOp())
+    return Op;
+  return V.getParentRegion()->getParentOp();
+}
+
 std::string getCppTypename(mlir::Value V) {
-  return getCppTypenameT(V.getType());
+  return getCppTypenameT(V.getType(), getScopeOp(V));
 }
 
 // Get the discard op if the result of the visit is discarded
@@ -875,7 +892,7 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     for (auto [Arg, ParamT] : llvm::zip(Args, ParamTs)) {
       if (!getCppTypename(Arg).empty() &&
           !needsResolveT(ParamT) &&
-          getCppTypenameT(ParamT).empty()) {
+          getCppTypenameT(ParamT, getScopeOp(Arg)).empty()) {
         Result = true;
         break;
       }
@@ -1655,8 +1672,9 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
     if (!StoreAltT)
       return Rewriter.notifyMatchFailure(Op, "store is not single alt");
 
-    // Non-C++ types have no mechanism to implement match.
-    std::string CppTypeStr = getCppTypename(Store);
+    // Non-C++ types and structs have no mechanism to implement match.
+    std::string CppTypeStr = isa<nbdl_spec::StructType>(StoreAltT)
+      ? std::string() : getCppTypename(Store);
     if (!CppTypeStr.empty()) {
       bool IsIdentity = false;
       schir::SourceLocation Loc(mlir::OpaqueLoc
