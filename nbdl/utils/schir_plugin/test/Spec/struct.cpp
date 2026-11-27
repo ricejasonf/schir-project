@@ -15,6 +15,7 @@
 #include <nbdl/spec.hpp>
 #include <schir/SCHIR_ASSERT.h>
 #include <string>
+#include <type_traits>
 
 namespace {
 namespace foo {
@@ -37,6 +38,8 @@ struct int_sink {
 (define f32 (type "f32"))
 
 (export-cpp point
+            marker
+            marked_int
             make_int
             make_point_y)
 
@@ -45,6 +48,12 @@ struct int_sink {
   (member: '.x 'int (init-args: X))
   (member: '.y 'int (init-args: Y))
   (member: '.name 'std::string (init-args: "point")))
+
+; // Define a struct with a tag member.
+(define-struct marker ())
+(define-struct marked_int (X)
+  (member: '.mark marker (init-args:))
+  (member: '.x 'int (init-args: X)))
 
 ; // Construct an object.
 ; // CHECK-LABEL: func.func @"::foo::make_int"
@@ -76,8 +85,16 @@ struct int_sink {
 
 ; // Resolve the member types of structs without C++.
 ; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "segment_s"}>
-; // CHECK: "nbdl.construct"(%arg0, {{%[0-9]+}})
+; // CHECK: "nbdl.define_member"() <{name = "a"}> ({
+; // CHECK: [[A:%[0-9]+]] = "nbdl.construct"(%arg0, {{%[0-9]+}})
 ; // CHECK-SAME: -> !nbdl.struct<@vec2_s>
+; // CHECK-NEXT: "nbdl.cont"([[A]])
+; // CHECK-NEXT: }) : () -> ()
+; // CHECK-NEXT: "nbdl.define_member"() <{name = "b"}> ({
+; // CHECK: [[B:%[0-9]+]] = "nbdl.construct"(%arg1, {{%[0-9]+}})
+; // CHECK-NEXT: "nbdl.cont"([[B]])
+; // CHECK-NEXT: }) : () -> ()
+; // CHECK-NEXT: }) : () -> ()
 ; // CHECK-LABEL: func.func @segment_b_y
 ; // CHECK: [[SEG:%[0-9]+]] = "nbdl.construct"(%arg0, %arg1)
 ; // CHECK-SAME: -> !nbdl.struct<@segment_s>
@@ -89,6 +106,21 @@ struct int_sink {
 ; // CHECK-NEXT: "nbdl.return"([[Y]])
 (define-fn segment_b_y ((A : i32) (B : i32)) -> (f32)
   (match (get (lift-store (construct segment_s A B)) '.b '.y)
+    (else => (lambda (Y) (return Y)))))
+
+; // Lower a struct with a tag member.
+(define-struct marker_s ())
+(define-struct marked_i32_s (X)
+  (member: '.mark marker_s (init-args:))
+  (member: '.x i32 (init-args: X)))
+
+; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "marked_i32_s"}>
+; // CHECK: "nbdl.define_member"() <{name = "mark"}> ({
+; // CHECK-NEXT: [[MARK:%[0-9]+]] = "nbdl.construct"()
+; // CHECK-SAME: -> !nbdl.struct<@marker_s>
+; // CHECK-NEXT: "nbdl.cont"([[MARK]])
+(define-fn marked_i32_x ((X : i32)) -> (i32)
+  (match (get (lift-store (construct marked_i32_s X)) '.x)
     (else => (lambda (Y) (return Y)))))
 
 ; // CHECK-LABEL: func.func @segment_a(%arg0: !nbdl.struct<@segment_s>)
@@ -109,6 +141,10 @@ int main() {
   SCHIR_ASSERT(P.x == 1);
   SCHIR_ASSERT(P.y == 2);
   SCHIR_ASSERT(P.name == std::string("point"));
+
+  auto M = foo::marked_int(7);
+  SCHIR_ASSERT(M.x == 7);
+  static_assert(std::is_same_v<decltype(M.mark), foo::marker>);
 
   SCHIR_ASSERT(foo::make_int() == 5);
 

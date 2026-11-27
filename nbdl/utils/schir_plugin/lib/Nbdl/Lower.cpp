@@ -61,12 +61,6 @@ using llvm::isa;
 
 namespace {
 // Get the type of the raw value of a member of a struct.
-mlir::Type getMemberType(mlir::Value Member) {
-  if (auto Lift = Member.getDefiningOp<nbdl_spec::LiftStoreOp>())
-    return Lift.getValue().getType();
-  return Member.getType();
-}
-
 struct TypeConverter : mlir::TypeConverter {
   TypeConverter(mlir::ModuleOp M)
     : mlir::TypeConverter()
@@ -92,10 +86,10 @@ struct TypeConverter : mlir::TypeConverter {
       if (auto Alias = dyn_cast<nbdl_spec::DefineAliasOp>(Def.getOperation()))
         return convertType(Alias.getAliasedType());
       llvm::SmallVector<mlir::Type, 4> Ts;
-      for (auto [Name, Member] :
+      for (nbdl_spec::DefineMemberOp Member :
              llvm::cast<nbdl_spec::DefineStructOp>(Def.getOperation())
                .getMembers()) {
-        mlir::Type MemberT = convertType(getMemberType(Member));
+        mlir::Type MemberT = convertType(Member.getValue().getType());
         if (!MemberT)
           return mlir::Type();
         Ts.push_back(MemberT);
@@ -164,14 +158,14 @@ class LowerableTypeChecker {
       return Result;
     }
     auto StructDef = llvm::cast<nbdl_spec::DefineStructOp>(Def.getOperation());
-    for (auto [MemberName, Member] : StructDef.getMembers()) {
-      mlir::Type MemberT = getMemberType(Member);
+    for (nbdl_spec::DefineMemberOp Member : StructDef.getMembers()) {
+      mlir::Type MemberT = Member.getValue().getType();
       if (auto StructT = dyn_cast<nbdl_spec::StructType>(MemberT)) {
         if (!checkStruct(Loc, StructT))
           return false;
       } else if (!isLowerableMemberType(MemberT)) {
         mlir::emitError(Loc, "struct ") << Name << " cannot be lowered since"
-          << " member " << MemberName << " has type " << MemberT;
+          << " member " << Member.getName() << " has type " << MemberT;
         return false;
       }
     }
@@ -283,32 +277,16 @@ struct ExpandStructConstruct
       return emitError(Op, "expecting ") << Body.getNumArguments()
         << " arguments to construct struct " << DefT.getName();
 
-    // Get the raw value of each member.
-    llvm::SmallVector<mlir::Value, 4> Members;
-    for (auto [Name, Member] : Def.getMembers()) {
-      auto Lift = Member.getDefiningOp<nbdl_spec::LiftStoreOp>();
-      if (!Lift)
-        return emitError(Op, "unsupported member of struct ")
-          << DefT.getName() << ": " << Name;
-      Members.push_back(Lift.getValue());
-    }
-
-    // Clone only the operations that the members depend on.
-    llvm::SmallPtrSet<mlir::Operation*, 8> Needed;
-    llvm::SmallVector<mlir::Value, 8> Values(Members.begin(), Members.end());
-    while (!Values.empty()) {
-      mlir::Operation* ValueOp = Values.pop_back_val().getDefiningOp();
-      if (ValueOp && Needed.insert(ValueOp).second)
-        llvm::append_range(Values, ValueOp->getOperands());
-    }
+    // Clone the init operations of each member in order.
     mlir::IRMapping Map;
     Map.map(Body.getArguments(), Op.getArgs());
-    for (mlir::Operation& BodyOp : Body.without_terminator())
-      if (Needed.contains(&BodyOp))
-        R.clone(BodyOp, Map);
     llvm::SmallVector<mlir::Value, 4> Elements;
-    for (mlir::Value Member : Members)
-      Elements.push_back(Map.lookupOrDefault(Member));
+    for (nbdl_spec::DefineMemberOp Member : Def.getMembers()) {
+      mlir::Block& Init = Member.getInit().front();
+      for (mlir::Operation& InitOp : Init.without_terminator())
+        R.clone(InitOp, Map);
+      Elements.push_back(Map.lookupOrDefault(Member.getValue()));
+    }
     R.replaceOpWithNewOp<nbdl_spec::TuplePackOp>(Op, StructT, Elements);
     return llvm::success();
   }
@@ -688,14 +666,12 @@ struct LowerGet : mlir::OpConversionPattern<nbdl_spec::GetOp> {
     auto MemberName = nbdl_spec::lookThroughLoopArgs(Op.getKey())
                         .getDefiningOp<nbdl_spec::MemberNameOp>();
     nbdl_spec::DefineStructOp Def = nbdl_spec::lookupStruct(Op, StructT);
-    mlir::Value Member = MemberName && Def
-      ? Def.lookupMember(MemberName.getName()) : mlir::Value();
+    nbdl_spec::DefineMemberOp Member = MemberName && Def
+      ? Def.lookupMember(MemberName.getName()) : nbdl_spec::DefineMemberOp();
     if (!Member)
       return R.notifyMatchFailure(Op, "struct member not found");
     auto Members = Def.getMembers();
-    auto Itr = llvm::find_if(Members, [&](auto const& M) {
-      return M.second == Member;
-    });
+    auto Itr = llvm::find(Members, Member);
     auto Extract = nbdl_spec::TupleExtractOp::create(
         R, Op.getLoc(), ResultT, State,
         R.getI64IntegerAttr(std::distance(Members.begin(), Itr)));

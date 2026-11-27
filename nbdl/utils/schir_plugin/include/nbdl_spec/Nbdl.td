@@ -502,21 +502,20 @@ def Nbdl_StoreComposeOp : Nbdl_Op<"store_compose", []> {
 }
 
 def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
-                                  [Symbol, IsolatedFromAbove,
-                                   Nbdl_StructLike]> {
+                                  [Symbol, IsolatedFromAbove, SingleBlock,
+                                   NoTerminator, Nbdl_StructLike]> {
   let description = [{
-    Define a parameterized struct whose members are composed as a store,
-    and expose its interface to the user (as a type.)
+    Define a parameterized struct and expose its interface to the user
+    (as a type.)
 
-    The block arguments are the constructor arguments.
+    The block arguments are the constructor arguments. The body holds
+    only a DefineMemberOp for each member in order, and each member
+    initializes its value in its own region. There is no terminator.
+    A struct with no members is a tag.
 
     If no region exists, then the operation is considered external.
     In C++, a struct type is created.
     Also in C++, the symbol should be a fully namespace qualified C++ type name.
-
-    Use ContOp to terminate and finalized the object.
-    If ContOp receives the body argument directly then the
-    created type is a Tag.
 
     Mark a struct that is visible to C++ with `cpp`. We assume the semantics
     implemented by the struct are defined completely within the IR such that
@@ -524,27 +523,49 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
     `match_impl<sym_name>` will have unspecified behaviour.
   }];
 
-  let regions = (region AnyRegion:$body);
+  let regions = (region MaxSizedRegion<1>:$body);
   let arguments = (ins StrAttr:$sym_name, UnitAttr:$cpp);
   let results = (outs);
+  let hasVerifier = 1;
   let extraClassDeclaration = [{
     bool isExternal() { return getBody().empty(); }
 
     bool isAlias() { return false; }
 
-    // Get the value of the member with a member name
-    // or null if there is none.
-    ::mlir::Value lookupMember(::llvm::StringRef Name);
+    // Get the member with a member name or null if there is none.
+    ::nbdl_spec::DefineMemberOp lookupMember(::llvm::StringRef Name);
 
-    // Get the name and value of each member in order of definition.
-    ::llvm::SmallVector<std::pair<::llvm::StringRef, ::mlir::Value>, 4>
-    getMembers();
+    // Get each member in order of definition.
+    ::llvm::SmallVector<::nbdl_spec::DefineMemberOp, 4> getMembers();
+
+    // Return true if the struct is defined and has no members.
+    bool isTag() { return !isExternal() && getMembers().empty(); }
 
     // Get the name of the first member whose type is unresolved or
     // contains an incomplete struct, or nullopt if there is none.
     ::std::optional<::llvm::StringRef> findIncompleteMember();
 
     bool isComplete() { return !findIncompleteMember(); }
+  }];
+}
+
+def Nbdl_DefineMemberOp : Nbdl_Op<"define_member",
+    [HasParent<"::nbdl_spec::DefineStructOp">, SingleBlock]> {
+  let description = [{
+    Define a member of the parent struct with a member name. The region
+    holds the operations that initialize the member and ends with a
+    ContOp whose operand is the value of the member, which may be of any
+    type. The region may use the arguments of the parent struct but not
+    the value of another member.
+  }];
+
+  let regions = (region SizedRegion<1>:$init);
+  let arguments = (ins StrAttr:$name);
+  let results = (outs);
+  let hasVerifier = 1;
+  let extraClassDeclaration = [{
+    // Get the value of the member.
+    ::mlir::Value getValue();
   }];
 }
 
@@ -641,12 +662,13 @@ def Nbdl_ContextOp : Nbdl_Op<"context", [Symbol]> {
   let results = (outs);
 }
 
-def Nbdl_ContOp : Nbdl_Op<"cont", [Terminator]> {
+def Nbdl_ContOp : Nbdl_Op<"cont",
+    [Terminator, HasParent<"::nbdl_spec::DefineMemberOp">]> {
   let description = [{
-    The terminator we need.
+    Terminate the region of a DefineMemberOp with the value of the member.
   }];
 
-  let arguments = (ins Nbdl_Type:$arg);
+  let arguments = (ins AnyType:$arg);
   let results = (outs);
 }
 

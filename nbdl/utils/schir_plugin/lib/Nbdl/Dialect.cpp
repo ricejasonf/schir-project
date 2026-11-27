@@ -155,41 +155,50 @@ nbdl_spec::StructType nbdl_spec::findLowerableStruct(mlir::Type T) {
   return Result;
 }
 
-mlir::Value nbdl_spec::DefineStructOp::lookupMember(llvm::StringRef Name) {
+nbdl_spec::DefineMemberOp
+nbdl_spec::DefineStructOp::lookupMember(llvm::StringRef Name) {
   if (isExternal())
     return nullptr;
-  auto Cont = llvm::dyn_cast<ContOp>(getBody().front().getTerminator());
-  if (!Cont)
-    return nullptr;
-  mlir::Value Store = Cont.getArg();
-  while (auto SC = Store.getDefiningOp<StoreComposeOp>()) {
-    mlir::Value Key = SC.getKey();
-    if (auto MN = Key ? Key.getDefiningOp<MemberNameOp>() : MemberNameOp())
-      if (MN.getName() == Name)
-        return SC.getLhs();
-    Store = SC.getRhs();
-  }
+  for (DefineMemberOp Member : getBody().front().getOps<DefineMemberOp>())
+    if (Member.getName() == Name)
+      return Member;
   return nullptr;
 }
 
-llvm::SmallVector<std::pair<llvm::StringRef, mlir::Value>, 4>
+llvm::SmallVector<nbdl_spec::DefineMemberOp, 4>
 nbdl_spec::DefineStructOp::getMembers() {
-  llvm::SmallVector<std::pair<llvm::StringRef, mlir::Value>, 4> Members;
   if (isExternal())
-    return Members;
-  auto Cont = llvm::dyn_cast<ContOp>(getBody().front().getTerminator());
-  if (!Cont)
-    return Members;
-  mlir::Value Store = Cont.getArg();
-  while (auto SC = Store.getDefiningOp<StoreComposeOp>()) {
-    mlir::Value Key = SC.getKey();
-    if (auto MN = Key ? Key.getDefiningOp<MemberNameOp>() : MemberNameOp())
-      Members.emplace_back(MN.getName(), SC.getLhs());
-    Store = SC.getRhs();
-  }
-  // Order the members by definition.
-  std::reverse(Members.begin(), Members.end());
-  return Members;
+    return {};
+  return llvm::to_vector<4>(getBody().front().getOps<DefineMemberOp>());
+}
+
+llvm::LogicalResult nbdl_spec::DefineStructOp::verify() {
+  if (isExternal())
+    return llvm::success();
+  for (mlir::Operation& BodyOp : getBody().front())
+    if (!isa<DefineMemberOp>(BodyOp))
+      return emitOpError("expecting only members in the body: ")
+        << BodyOp.getName();
+  llvm::SmallVector<DefineMemberOp, 4> Members = getMembers();
+  for (auto [I, Member] : llvm::enumerate(Members))
+    for (DefineMemberOp Prev : llvm::ArrayRef(Members).take_front(I))
+      if (Prev.getName() == Member.getName())
+        return Member.emitOpError("member is defined more than once: ")
+          << Member.getName();
+  return llvm::success();
+}
+
+mlir::Value nbdl_spec::DefineMemberOp::getValue() {
+  return llvm::cast<ContOp>(getInit().front().getTerminator()).getArg();
+}
+
+llvm::LogicalResult nbdl_spec::DefineMemberOp::verify() {
+  mlir::Block& Init = getInit().front();
+  if (Init.getNumArguments() != 0)
+    return emitOpError("expecting no block arguments");
+  if (Init.empty() || !isa<ContOp>(Init.back()))
+    return emitOpError("expecting nbdl.cont to terminate the member");
+  return llvm::success();
 }
 
 // Return true if T is unresolved or contains a struct in Visiting
@@ -203,33 +212,9 @@ static bool isIncompleteType(
 static std::optional<llvm::StringRef> findIncompleteMember(
     nbdl_spec::DefineStructOp Def,
     llvm::SmallPtrSetImpl<mlir::Operation*>& Visiting) {
-  if (Def.isExternal())
-    return std::nullopt;
-  auto Cont = llvm::dyn_cast<nbdl_spec::ContOp>(
-      Def.getBody().front().getTerminator());
-  if (!Cont)
-    return std::nullopt;
-  // Get each composed value with its member name (if it has one) or the
-  // value of a struct that is not composed (ie a strong alias.)
-  llvm::SmallVector<std::pair<llvm::StringRef, mlir::Value>, 4> Members;
-  mlir::Value Store = Cont.getArg();
-  while (auto SC = Store.getDefiningOp<nbdl_spec::StoreComposeOp>()) {
-    mlir::Value Key = SC.getKey();
-    auto MN = Key ? Key.getDefiningOp<nbdl_spec::MemberNameOp>()
-                  : nbdl_spec::MemberNameOp();
-    Members.emplace_back(MN ? MN.getName() : llvm::StringRef(), SC.getLhs());
-    Store = SC.getRhs();
-  }
-  if (Members.empty())
-    Members.emplace_back(llvm::StringRef(), Store);
-  std::reverse(Members.begin(), Members.end());
-  for (auto [Name, Member] : Members) {
-    mlir::Type T = Member.getType();
-    if (auto Lift = Member.getDefiningOp<nbdl_spec::LiftStoreOp>())
-      T = Lift.getValue().getType();
-    if (isIncompleteType(Def, T, Visiting))
-      return Name;
-  }
+  for (nbdl_spec::DefineMemberOp Member : Def.getMembers())
+    if (isIncompleteType(Def, Member.getValue().getType(), Visiting))
+      return Member.getName();
   return std::nullopt;
 }
 

@@ -33,13 +33,13 @@ namespace foo {
 ; // Define a struct with a member per key in a runtime list.
 ; // CHECK-LABEL: "nbdl.define_struct"() <{cpp, sym_name = "::foo::proc_point"}>
 ; // CHECK-NEXT: ^bb0(%arg0: !nbdl.unknown, %arg1: !nbdl.unknown, %arg2: !nbdl.unknown)
-; // CHECK-COUNT-3: "nbdl.store_compose"
+; // CHECK-COUNT-3: "nbdl.define_member"
 (define Keys (list '.x '.y '.z))
 (define Point
   (make-struct (current-source-loc) (Name "point") (length Keys)
     (lambda Params
       (map (lambda (Key Param)
-             (list Key (store 'int (init-args: Param))))
+             (list Key (construct 'int Param)))
            Keys Params))))
 
 ; // Define a function with parameter types from a runtime list.

@@ -1292,11 +1292,14 @@ mlir::Value getStructMember(nbdl_spec::GetOp Op, nbdl_spec::StructType StructT,
       Op.emitError("struct is not defined: ") << StructName;
     return nullptr;
   }
-  mlir::Value Member = Def.lookupMember(MemberName.getName());
-  if (!Member && EmitErrors)
-    Op.emitError("struct ") << StructName << " has no member: "
-                            << MemberName.getName();
-  return Member;
+  nbdl_spec::DefineMemberOp Member = Def.lookupMember(MemberName.getName());
+  if (!Member) {
+    if (EmitErrors)
+      Op.emitError("struct ") << StructName << " has no member: "
+                              << MemberName.getName();
+    return nullptr;
+  }
+  return Member.getValue();
 }
 
 // Check that each get on a struct accesses one of its members
@@ -1398,7 +1401,13 @@ struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
     mlir::Type MemberT = Member.getType();
     if (needsResolveT(MemberT))
       return Rewriter.notifyMatchFailure(Op, "member type not resolved");
-    Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(MemberT); });
+    // Get a store of a raw member as lift_store does.
+    auto ResultT = dyn_cast<nbdl_spec::StoreType>(MemberT);
+    if (!ResultT)
+      ResultT = getFlatStoreType(Op, MemberT);
+    if (!ResultT)
+      return llvm::failure();
+    Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(ResultT); });
     return llvm::success();
   }
 };

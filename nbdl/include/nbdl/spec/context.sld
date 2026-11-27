@@ -92,7 +92,7 @@
            (syntax-source-loc Key)
            Key
            Type
-           (store Type (init-args: InitArg ...))))))
+           (construct Type InitArg ...)))))
 
     ) ; end of... begin
   (export

@@ -631,13 +631,13 @@
           (attributes: ("name" (string-attr StrippedName)))
           (result-types: (member-name-type StrippedName)))))
 
-    (define (build-cont ResultArg)
+    ;; Build the nbdl.cont that ends the region of a struct member.
+    (define (build-cont Loc ResultArg)
       (create-op "nbdl.cont"
-        (loc: 0)
+        (loc: Loc)
         (operands: ResultArg)
         (attributes:)
-        (result-types:)
-        ))
+        (result-types:)))
 
     ;; Build a nbdl.construct of an object of type Typename.
     (define (build-construct Loc Typename InitArgs)
@@ -667,16 +667,6 @@
            (syntax-source-loc Typename)
            Typename
            (list (%single-expr InitArgN) ...)))))
-
-    ;; Construct an object lifted to a store.
-    (define-syntax store
-      (syntax-rules (init-args:)
-        ((store Typename)
-         (store Typename (init-args:)))
-        ((store Typename (init-args: InitArgN ...))
-         (lift-store-aux
-           (syntax-source-loc Typename)
-           (construct Typename InitArgN ...)))))
 
     (define (build-store-compose Loc Key Store ParentStore)
       (define KeyVal
@@ -712,30 +702,6 @@
              (%single-expr Store)
              ParentStore)))))
 
-    (define (define-store-aux Loc BodyThunk)
-      (define Parent (build-unit))
-      (define (ProcessBody BodyEl)
-        (define (SetParent Store)
-          (set! Parent Store))
-        (cond
-          ; StoreFunctional
-          ((procedure? BodyEl)
-           (%invoke-expr (BodyEl Parent) SetParent))
-          ; StoreExpr
-          ((expr? BodyEl)
-           (%invoke-expr BodyEl SetParent))
-          ; Store (mlir.value)
-          ((value? !nbdl.unit Parent)
-           (SetParent BodyEl))
-          (else
-            (error "expecting store: {}" BodyEl))))
-        (BodyThunk ProcessBody)
-        (create-op "nbdl.cont"
-                   (loc: Loc)
-                   (operands: Parent)
-                   (attributes:)
-                   (result-types:)))
-
     ;; Return #t if the symbol Name is exported to C++.
     (define (%export-cpp-name? Name)
       (and (memq Name export-cpp-names) #t))
@@ -748,7 +714,7 @@
         (else (error "expecting a symbol or string as a name: {}" Name))))
 
     ;; Create a nbdl.define_struct as a top level operation whose body
-    ;; calls BodyProc with ProcessBody and the init params.
+    ;; calls BodyProc with the init params.
     (define (%define-struct-op Loc Name InitParamCount CppVisible BodyProc)
       (top-level-op
         Loc
@@ -764,10 +730,7 @@
             (list
               (list (make-list InitParamCount !nbdl.unknown)
                     (lambda Params
-                      (define-store-aux
-                        Loc
-                        (lambda (ProcessBody)
-                          (apply BodyProc ProcessBody Params)))))))
+                      (apply BodyProc Params)))))
           (create-op*
             "nbdl.define_struct"
             Loc
@@ -776,28 +739,33 @@
             '()
             Regions))))
 
-    ;; Create the StoreFunctional of a struct member
-    ;; (Key Store) or (Key Store KeyLoc) where Key is a member name.
+    ;; Build the nbdl.define_member of a struct member
+    ;; (Key Value) or (Key Value KeyLoc) where Key is a member name.
     (define (%struct-member Loc Member)
       (unless (and (pair? Member) (pair? (cdr Member)))
-        (error-with-loc Loc "expecting (Key Store) as a struct member: {}"
+        (error-with-loc Loc "expecting (Key Value) as a struct member: {}"
                         Member))
       (let ((Key (car Member))
-            (Store (cadr Member))
+            (Value (cadr Member))
             (KeyLoc (if (pair? (cddr Member)) (caddr Member) Loc)))
         (unless (member-name-literal? Key)
           (error-with-loc KeyLoc
                           "expecting a member name as a struct key: {}" Key))
-        (lambda (ParentStore)
-          (store-compose-aux
-            KeyLoc
-            (%single-expr+ KeyLoc Key)
-            (%single-expr KeyLoc Store)
-            ParentStore))))
+        (create-op*
+          "nbdl.define_member"
+          KeyLoc
+          (list (list "name" (string-attr (string-copy Key 1))))
+          '()
+          '()
+          (list
+            (list '()
+                  (lambda ()
+                    (%match-expr KeyLoc Value
+                      (lambda (V) (build-cont KeyLoc V)))))))))
 
     ;; Define a struct named Name and return its named-struct.
     ;; Call MembersProc with the init params to get a list of members
-    ;; (Key Store) or (Key Store KeyLoc) where each Key is a member name.
+    ;; (Key Value) or (Key Value KeyLoc) where each Key is a member name.
     (define (make-struct Loc Name InitParamCount MembersProc)
       (define Sym (%name->symbol Name))
       (define DefineStructOp
@@ -806,10 +774,10 @@
           Sym
           InitParamCount
           (%export-cpp-name? Sym)
-          (lambda (ProcessBody . Params)
+          (lambda Params
             (for-each
               (lambda (Member)
-                (ProcessBody (%struct-member Loc Member)))
+                (%struct-member Loc Member))
               (apply MembersProc Params)))))
       (unless (%export-cpp-name? Sym)
         (set! %lowerable-struct-ops
@@ -829,7 +797,7 @@
              (lambda (Formals ...)
                (list
                  (list KeyN
-                       (store TypenameN (init-args: InitArgsNN ...))
+                       (construct TypenameN InitArgsNN ...)
                        (syntax-source-loc KeyN))
                  ...)))))))
 
@@ -2010,7 +1978,6 @@
     define-struct
     define-alias
     store-compose
-    store
     construct
     get
     match

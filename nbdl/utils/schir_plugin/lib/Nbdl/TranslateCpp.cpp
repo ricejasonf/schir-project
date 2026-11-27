@@ -1089,9 +1089,6 @@ public:
 
 class DefineStructWriter : public NbdlSpecWriter<DefineStructWriter> {
 public:
-  // Record the values for each member in order.
-  llvm::SmallVector<mlir::Value, 8> Members;
-
   using NbdlSpecWriter<DefineStructWriter>::NbdlSpecWriter;
 
   // Define a complete struct or alias or forward declare an incomplete one
@@ -1101,15 +1098,8 @@ public:
     if ((StructDef && StructDef.isExternal()) || Op.isComplete())
       return VisitStructLike(Op);
     SetLoc(Op.getLoc());
-    llvm::StringRef ClassKey = "class";
-    if (StructDef) {
-      auto ContOp = getContOp(StructDef);
-      if (!ContOp)
-        return;
-      mlir::Value Result = StripStoreCasts(ContOp.getArg());
-      if (isa_and_nonnull<UnitOp>(Result.getDefiningOp()))
-        ClassKey = "struct";
-    }
+    llvm::StringRef ClassKey = StructDef && StructDef.isTag() ? "struct"
+                                                              : "class";
     OS << ClassKey << ' '
        << DropNamespacePrefix(mlir::SymbolTable::getSymbolName(Op)) << ";\n";
     Flush();
@@ -1140,15 +1130,10 @@ public:
     for (mlir::BlockArgument BlockArg : Op.getBody().getArguments())
       SetLocalVarName(BlockArg, "arg_");
 
-    auto ContOp = getContOp(Op);
-    mlir::Value Result = StripStoreCasts(ContOp.getArg());
-    llvm::TypeSwitch<mlir::Operation*>(Result.getDefiningOp())
-      .Case<UnitOp>([&, this](auto) {
-          this->CreateTag(Op.getSymName());
-        })
-      .Case<StoreComposeOp>([&, this](auto) {
-          this->CreateClass(Op);
-        });
+    if (Op.isTag())
+      CreateTag(Op.getSymName());
+    else
+      CreateClass(Op);
     Flush();
   }
 
@@ -1186,75 +1171,20 @@ public:
     Flush();
   }
 
-  nbdl_spec::ContOp getContOp(DefineStructOp Op) {
-    mlir::Operation* Terminator = Op.getBody().front().getTerminator();
-    auto ContOp = dyn_cast<nbdl_spec::ContOp>(Terminator);
-    if (!ContOp)
-      SetError("expecting nbdl.cont as terminator", Op);
-    return ContOp;
-  }
-
   void WriteMemberDecls(DefineStructOp Op) {
-    // Get the ContOp and work backwards
-    // saving the member names as we go.
-    auto ContOp = getContOp(Op);
-    if (!ContOp)
-      return;
-
-    WriteMemberDeclRec(ContOp.getArg());
-  }
-
-  void WriteMemberDeclRec(mlir::Value Val) {
-    if (CheckError())
-      return;
-
-    if (auto SCO = Val.getDefiningOp<nbdl_spec::StoreComposeOp>()) {
-      WriteMemberDeclRec(SCO);
-    } else if (auto EO = Val.getDefiningOp<nbdl_spec::UnitOp>();
-               EO || isa<mlir::BlockArgument>(Val)) {
-      return;
-    } else {
-      mlir::Operation* Irr = Val.getDefiningOp();
-      SetError("unhandled operation: (WriteMemberDecl) {}", Irr);
+    for (DefineMemberOp Member : Op.getMembers()) {
+      if (CheckError())
+        return;
+      schir::SourceLocation PrevLoc = CurLoc;
+      SetLoc(Member.getLoc());
+      WriteCppTypename(Member, Member.getValue().getType());
+      OS << ' ' << Member.getName() << ";\n";
+      Flush();
+      CurLoc = PrevLoc;
     }
-  }
-
-  void WriteMemberDeclRec(StoreComposeOp Op) {
-    WriteMemberDeclRec(Op.getRhs());
-
-    schir::SourceLocation PrevLoc = CurLoc;
-    SetLoc(Op.getLoc());
-
-    mlir::Value Key = Op.getKey();  // Could be mlir::Value().
-    mlir::Value Lhs = Op.getLhs();
-    llvm::StringRef Name;
-
-    if (Key && Key.getDefiningOp<nbdl_spec::MemberNameOp>()) {
-      auto MemberNameOp = Key.getDefiningOp<nbdl_spec::MemberNameOp>();
-      // It would be more consistent with our definition of StoreCompose
-      // to support shadowing here, but since it is more work to check
-      // and very suboptimal for the C++ compiler
-      // and very likely to be a result of programming error,
-      // we allow it to slip by and the C++ compiler will present the
-      // user with an error.
-      Name = SetLocalVal(Lhs, MemberNameOp.getName());
-    } else {
-      Name = SetLocalVarName(Lhs);
-    }
-
-    Members.push_back(Lhs);
-    VisitType(Lhs);
-    OS << ' ' << Name << ";\n";
-
-    Flush();
-    CurLoc = PrevLoc;
   }
 
   void WriteConstructor(DefineStructOp Op) {
-    auto ContOp = getContOp(Op);
-    if (!ContOp)
-      return;
-
     llvm::StringRef Name = DropNamespacePrefix(Op.getSymName());
     OS << "explicit " << Name;
     OS << '(';
@@ -1272,74 +1202,39 @@ public:
     }
     OS << " \n: ";
 
-    llvm::interleaveComma(Members, OS,
-        [&](mlir::Value M) {
-          PrintLocalVal(M);
-          OS << '(';
-          WriteInitArgs(M);
+    llvm::interleaveComma(Op.getMembers(), OS,
+        [&](DefineMemberOp Member) {
+          OS << Member.getName() << '(';
+          WriteInitArgs(Member);
           OS << ')';
         });
     OS << "\n{ }\n";
   }
 
-  void WriteInitArgs(mlir::Value Member) {
-    if (auto Construct =
-          StripStoreCasts(Member).getDefiningOp<ConstructOp>()) {
-      llvm::interleaveComma(Construct.getArgs(), OS,
-        [&](mlir::Value Arg) {
-          // Check for later use or possibly later use
-          // (due to unspecified order of evaluation)
-          if (Arg.hasOneUse() ||
-              (llvm::count(Construct.getArgs(), Arg) == 1 &&
-                !findLaterUse(Arg, Member)))
-            WriteLastUseForwardedExpr(Arg);
-          else
-            WriteExpr(Arg);  // Not forwarded
-        });
-    } else {
-      SetErrorV("unsupported operation (WriteInitArgs)", Member);
-    }
-  }
-
-  // Find any use of Arg in subsequent stores composed of Store
-  // (not including Store itself.)
-  ConstructOp findLaterUse(mlir::Value Arg, mlir::Value Store) {
-    assert(Store.hasOneUse() && "store result should be used exactly once");
-    mlir::OpOperand StoreUse = *Store.getUsers().begin();
-
-    return llvm::TypeSwitch<mlir::Operation*, ConstructOp>(StoreUse.getOwner())
-    .Case<StoreComposeOp>([&](StoreComposeOp SC) {
-        // Check that Arg is not used in LHS.
-        if (SC.getLhs() != Store)
-          if (ConstructOp Result = findUse(Arg, SC.getLhs()))
-            return Result;
-        return findLaterUse(Arg, SC.getResult());
-      })
-    .Case<ContOp>([](auto) { return ConstructOp(); })
-    .Default([](auto) {
-        llvm_unreachable("unexpected use of store");
-        return ConstructOp();
-      });
-  }
-
-  // Find any use of Arg in a Store.
-  ConstructOp findUse(mlir::Value Arg, mlir::Value Store) {
-    return llvm::TypeSwitch<mlir::Operation*, ConstructOp>(
-        StripStoreCasts(Store).getDefiningOp())
-    .Case<ConstructOp>([&](ConstructOp S) {
-        return llvm::is_contained(S.getArgs(), Arg) ? S : ConstructOp();
-      })
-    .Case<StoreComposeOp>([&](StoreComposeOp SC) {
-        // Check both sides.
-        if (ConstructOp Result = findUse(Arg, SC.getLhs()))
-          return Result;
+  void WriteInitArgs(DefineMemberOp Member) {
+    auto Construct = Member.getValue().getDefiningOp<ConstructOp>();
+    if (!Construct)
+      return SetError("unsupported member value (WriteInitArgs)", Member);
+    llvm::interleaveComma(Construct.getArgs(), OS,
+      [&](mlir::Value Arg) {
+        // Check for later use or possibly later use
+        // (due to unspecified order of evaluation)
+        if (Arg.hasOneUse() ||
+            (llvm::count(Construct.getArgs(), Arg) == 1 &&
+              !hasLaterUse(Arg, Member)))
+          WriteLastUseForwardedExpr(Arg);
         else
-          return findUse(Arg, SC.getRhs());
-      })
-    .Default([](auto) {
-        llvm_unreachable("unexpected result for store");
-        return ConstructOp();
+          WriteExpr(Arg);  // Not forwarded
       });
+  }
+
+  // Return true if a member after Member uses Arg.
+  static bool hasLaterUse(mlir::Value Arg, DefineMemberOp Member) {
+    mlir::Block* Body = Member->getBlock();
+    return llvm::any_of(Arg.getUsers(), [&](mlir::Operation* User) {
+      mlir::Operation* Op = Body->findAncestorOpInBlock(*User);
+      return Op && Member->isBeforeInBlock(Op);
+    });
   }
 };
 

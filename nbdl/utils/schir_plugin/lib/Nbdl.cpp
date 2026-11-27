@@ -663,12 +663,8 @@ void nbdl_spec_struct_member_types(schir::Context& C,
   if (!Def)
     return C.RaiseError("expecting nbdl.define_struct: {}", Args.front());
   llvm::SmallVector<schir::Value, 4> Types;
-  for (auto [Name, Member] : Def.getMembers()) {
-    mlir::Type T = Member.getType();
-    if (auto Lift = Member.getDefiningOp<nbdl_spec::LiftStoreOp>())
-      T = Lift.getValue().getType();
-    Types.push_back(C.CreateAny<mlir::Type>(T));
-  }
+  for (nbdl_spec::DefineMemberOp Member : Def.getMembers())
+    Types.push_back(C.CreateAny<mlir::Type>(Member.getValue().getType()));
   C.Cont(C.CreateList(Types));
 }
 
