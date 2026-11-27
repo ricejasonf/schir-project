@@ -107,6 +107,14 @@ nbdl_spec::DefineStructOp nbdl_spec::lookupStruct(mlir::Operation* From,
   return M.lookupSymbol<DefineStructOp>(T.getName());
 }
 
+nbdl_spec::StructLike nbdl_spec::lookupStructLike(mlir::Operation* From,
+                                                  StructType T) {
+  auto M = From->getParentOfType<mlir::ModuleOp>();
+  if (!M)
+    return nullptr;
+  return M.lookupSymbol<StructLike>(T.getName());
+}
+
 // Parse !nbdl.struct<@S> or !nbdl.struct<@S, cpp>.
 mlir::Type nbdl_spec::StructType::parse(mlir::AsmParser& Parser) {
   mlir::FlatSymbolRefAttr Name;
@@ -130,10 +138,10 @@ std::string nbdl_spec::getDefinedStructCppTypename(mlir::Operation* From,
                                                    StructType T) {
   if (!T.getCpp())
     return {};
-  DefineStructOp Def = lookupStruct(From, T);
-  if (!Def || Def->hasAttr(ForwardDeclaredAttrName))
+  StructLike Def = lookupStructLike(From, T);
+  if (!Def || Def.isForwardDeclared())
     return {};
-  return Def.getSymName().str();
+  return T.getName().getValue().str();
 }
 
 nbdl_spec::StructType nbdl_spec::findLowerableStruct(mlir::Type T) {
@@ -215,19 +223,14 @@ static std::optional<llvm::StringRef> findIncompleteMember(
   if (Members.empty())
     Members.emplace_back(llvm::StringRef(), Store);
   std::reverse(Members.begin(), Members.end());
-  Visiting.insert(Def);
-  std::optional<llvm::StringRef> Result;
   for (auto [Name, Member] : Members) {
     mlir::Type T = Member.getType();
     if (auto Lift = Member.getDefiningOp<nbdl_spec::LiftStoreOp>())
       T = Lift.getValue().getType();
-    if (isIncompleteType(Def, T, Visiting)) {
-      Result = Name;
-      break;
-    }
+    if (isIncompleteType(Def, T, Visiting))
+      return Name;
   }
-  Visiting.erase(Def);
-  return Result;
+  return std::nullopt;
 }
 
 static bool isIncompleteType(
@@ -241,11 +244,21 @@ static bool isIncompleteType(
     auto StructT = llvm::dyn_cast<nbdl_spec::StructType>(SubT);
     if (!StructT)
       return false;
-    nbdl_spec::DefineStructOp Def = nbdl_spec::lookupStruct(From, StructT);
+    nbdl_spec::StructLike Def = nbdl_spec::lookupStructLike(From, StructT);
     if (!Def)
       return false;
-    return Visiting.contains(Def) ||
-           findIncompleteMember(Def, Visiting).has_value();
+    if (!Visiting.insert(Def).second)
+      return true;
+    bool Result;
+    if (auto Alias = llvm::dyn_cast<nbdl_spec::DefineAliasOp>(
+          Def.getOperation()))
+      Result = isIncompleteType(Alias, Alias.getAliasedType(), Visiting);
+    else
+      Result = findIncompleteMember(
+        llvm::cast<nbdl_spec::DefineStructOp>(Def.getOperation()),
+        Visiting).has_value();
+    Visiting.erase(Def);
+    return Result;
   };
   return T.walk([&](mlir::Type SubT) {
     return IsIncomplete(SubT) ? mlir::WalkResult::interrupt()
@@ -256,7 +269,23 @@ static bool isIncompleteType(
 std::optional<llvm::StringRef>
 nbdl_spec::DefineStructOp::findIncompleteMember() {
   llvm::SmallPtrSet<mlir::Operation*, 4> Visiting;
+  Visiting.insert(*this);
   return ::findIncompleteMember(*this, Visiting);
+}
+
+bool nbdl_spec::DefineAliasOp::isComplete() {
+  llvm::SmallPtrSet<mlir::Operation*, 4> Visiting;
+  Visiting.insert(*this);
+  return !isIncompleteType(*this, getAliasedType(), Visiting);
+}
+
+llvm::LogicalResult nbdl_spec::DefineAliasOp::verify() {
+  mlir::Type T = getAliasedType();
+  if (schir_common::isPlaceholder(T))
+    return emitOpError("aliased type is not resolved: ") << T;
+  if (llvm::isa<StoreType>(T))
+    return emitOpError("aliased type is a store: ") << T;
+  return llvm::success();
 }
 
 // Get the value that a closure (possibly lifted to a store) is from.
@@ -477,6 +506,17 @@ llvm::LogicalResult nbdl_spec::RawVariantType::verify(
     if (llvm::is_contained(Types.take_front(I), T))
       return EmitError() << "!nbdl.raw_variant has a duplicate type: " << T;
   }
+  return llvm::success();
+}
+
+llvm::LogicalResult nbdl_spec::VariantType::verify(
+    llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,
+    llvm::ArrayRef<mlir::Type> Types) {
+  if (Types.empty())
+    return EmitError() << "!nbdl.variant needs at least one type";
+  for (auto [I, T] : llvm::enumerate(Types))
+    if (llvm::is_contained(Types.take_front(I), T))
+      return EmitError() << "!nbdl.variant has a duplicate type: " << T;
   return llvm::success();
 }
 

@@ -138,6 +138,10 @@ FuncNameOp getFuncName(mlir::Value V);
 // Look up the DefineStructOp of a struct type in the module of From.
 DefineStructOp lookupStruct(mlir::Operation* From, StructType T);
 
+// Look up the definition of a struct type (ie a struct or an alias)
+// in the module of From.
+StructLike lookupStructLike(mlir::Operation* From, StructType T);
+
 // Get the C++ typename of a struct type that has a C++ definition
 // or an empty string if it has none.
 std::string getDefinedStructCppTypename(mlir::Operation* From, StructType T);

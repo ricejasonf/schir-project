@@ -41,6 +41,7 @@
     module-lookup
     copy-op
     value?
+    type?
     )
   (import (schir base)
           (schir mlir builtins))

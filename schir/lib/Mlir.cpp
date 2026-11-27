@@ -75,6 +75,7 @@ schir::ExternFunction verify;
 schir::ExternFunction module_lookup;
 schir::ExternFunction copy_op;
 schir::ExternFunction is_value;
+schir::ExternFunction is_type;
 }
 
 using namespace schir::mlir_helper;
@@ -927,6 +928,14 @@ void copy_op(Context& C, schir::ValueRefs Args) {
   }
 }
 
+// (type? obj)
+// Return true if obj is a mlir.type.
+void is_type(Context& C, ValueRefs Args) {
+  if (Args.size() != 1)
+    return C.RaiseError("invalid arity");
+  C.Cont(schir::Bool(static_cast<bool>(any_cast<mlir::Type>(Args.front()))));
+}
+
 // (value? obj)
 // (value? _typestr_ obj)
 // (value? mlir.type obj)
@@ -1051,6 +1060,7 @@ void SCHIR_MLIR_INIT(schir::Context& C) {
   SCHIR_MLIR_VAR(module_lookup) = schir::mlir_bind::module_lookup;
   SCHIR_MLIR_VAR(copy_op) = schir::mlir_bind::copy_op;
   SCHIR_MLIR_VAR(is_value) = schir::mlir_bind::is_value;
+  SCHIR_MLIR_VAR(is_type) = schir::mlir_bind::is_type;
 }
 
 void SCHIR_MLIR_LOAD_MODULE(schir::Context& C) {
@@ -1094,6 +1104,7 @@ void SCHIR_MLIR_LOAD_MODULE(schir::Context& C) {
     {"module-lookup", SCHIR_MLIR_VAR(module_lookup)},
     {"copy-op", SCHIR_MLIR_VAR(copy_op)},
     {"value?", SCHIR_MLIR_VAR(is_value)},
+    {"type?", SCHIR_MLIR_VAR(is_type)},
   });
 }
 }

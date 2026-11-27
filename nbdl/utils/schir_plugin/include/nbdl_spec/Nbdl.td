@@ -135,7 +135,8 @@ def Nbdl_FuncName : TypeDef<Nbdl_Dialect, "FuncName"> {
 def Nbdl_Struct : TypeDef<Nbdl_Dialect, "Struct"> {
   let mnemonic = "struct";
   let description = [{
-    Represent an instance of a struct defined by a DefineStructOp.
+    Represent an instance of a struct defined by a DefineStructOp
+    or of a strong alias defined by a DefineAliasOp.
     Mark a struct that is visible to C++ with `cpp`.
   }];
   let parameters = (ins "::mlir::FlatSymbolRefAttr":$name, "bool":$cpp);
@@ -172,6 +173,21 @@ def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant"> {
     nested variant would be alternatives of this one.
 
     For C++ targets, this maps to ::nbdl::raw_variant.
+  }];
+  let parameters = (ins ArrayRefParameter<"::mlir::Type">:$types);
+  let assemblyFormat = "`<` $types `>`";
+  let genVerifyDecl = 1;
+}
+
+def Nbdl_Variant : TypeDef<Nbdl_Dialect, "Variant"> {
+  let mnemonic = "variant";
+  let description = [{
+    Represent a value that holds a value of one of its types, which are
+    distinct and in order, with the semantics of nbdl::variant_holder.
+    Unlike a !nbdl.raw_variant, its types are not flattened into a store
+    that holds it.
+
+    For C++ targets, this maps to ::nbdl::variant_holder.
   }];
   let parameters = (ins ArrayRefParameter<"::mlir::Type">:$types);
   let assemblyFormat = "`<` $types `>`";
@@ -270,6 +286,38 @@ def Nbdl_MatchLike : OpInterface<"MatchLike"> {
         view of or null if there is none.
       }],
       "::mlir::Value", "getAliasedStore", (ins "::mlir::Value":$store)>
+  ];
+}
+
+def Nbdl_StructLike : OpInterface<"StructLike"> {
+  let cppNamespace = "::nbdl_spec";
+  let description = [{
+    Define a type named by `!nbdl.struct<@sym_name>` such as a struct
+    (ie a DefineStructOp) or a strong alias (ie a DefineAliasOp.)
+  }];
+
+  let methods = [
+    InterfaceMethod<"Return true if the operation defines a strong alias.",
+      "bool", "isAlias">,
+    InterfaceMethod<"Return true if the type is visible to C++.",
+      "bool", "getCpp">,
+    InterfaceMethod<[{
+        Return true if no type of a value that the type holds is
+        unresolved or contains an incomplete struct.
+      }],
+      "bool", "isComplete">,
+    InterfaceMethod<"Get the !nbdl.struct type that names the type.",
+      "::nbdl_spec::StructType", "getStructType", (ins), [{}], [{
+        return ::nbdl_spec::StructType::get($_op->getContext(),
+            ::mlir::FlatSymbolRefAttr::get($_op.getSymNameAttr()),
+            $_op.getCpp());
+      }]>,
+    InterfaceMethod<[{
+        Return true if the C++ translation forward declared the type.
+      }],
+      "bool", "isForwardDeclared", (ins), [{}], [{
+        return $_op->hasAttr(::nbdl_spec::ForwardDeclaredAttrName);
+      }]>
   ];
 }
 
@@ -453,16 +501,9 @@ def Nbdl_StoreComposeOp : Nbdl_Op<"store_compose", []> {
   }];
 }
 
-def Nbdl_VariantOp : Nbdl_Op<"variant", []> {
-  let description = [{
-    Create a sum type.
-  }];
-  let arguments = (ins Variadic<Nbdl_Type>:$args);
-  let results = (outs Nbdl_Type:$result);
-}
-
 def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
-                                  [Symbol, IsolatedFromAbove]> {
+                                  [Symbol, IsolatedFromAbove,
+                                   Nbdl_StructLike]> {
   let description = [{
     Define a parameterized struct whose members are composed as a store,
     and expose its interface to the user (as a type.)
@@ -489,6 +530,8 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
   let extraClassDeclaration = [{
     bool isExternal() { return getBody().empty(); }
 
+    bool isAlias() { return false; }
+
     // Get the value of the member with a member name
     // or null if there is none.
     ::mlir::Value lookupMember(::llvm::StringRef Name);
@@ -502,6 +545,26 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
     ::std::optional<::llvm::StringRef> findIncompleteMember();
 
     bool isComplete() { return !findIncompleteMember(); }
+  }];
+}
+
+def Nbdl_DefineAliasOp : Nbdl_Op<"define_alias",
+                                 [Symbol, Nbdl_StructLike]> {
+  let description = [{
+    Define a strong alias, a type distinct from $aliased_type having
+    the same interface except that an identity match will match
+    to the alias itself.
+  }];
+
+  let arguments = (ins StrAttr:$sym_name, TypeAttr:$aliased_type,
+                       UnitAttr:$cpp);
+  let results = (outs);
+  let hasVerifier = 1;
+  let extraClassDeclaration = [{
+    bool isAlias() { return true; }
+
+    // Return true if the aliased type is complete.
+    bool isComplete();
   }];
 }
 

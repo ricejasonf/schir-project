@@ -57,7 +57,11 @@ struct NbdlMappableToCpp : schir::MappableToCpp {
     else if (auto Tag = dyn_cast<nbdl_spec::TagType>(T))
       return getCppTypename(Tag.getType().getValue(), Result);
     else if (auto RVT = dyn_cast<nbdl_spec::RawVariantType>(T))
-      return getVariantCppTypename(RVT, Result);
+      return getVariantCppTypename("::nbdl::raw_variant<", RVT.getTypes(),
+                                   Result);
+    else if (auto VT = dyn_cast<nbdl_spec::VariantType>(T))
+      return getVariantCppTypename("::nbdl::variant_holder<", VT.getTypes(),
+                                   Result);
     // Map a struct that is visible to C++ to its qualified name.
     else if (auto StructT = dyn_cast<nbdl_spec::StructType>(T);
              StructT && StructT.getCpp())
@@ -71,14 +75,16 @@ struct NbdlMappableToCpp : schir::MappableToCpp {
     return true;
   }
 
-  // Map a nonempty raw variant to ::nbdl::raw_variant if every type maps.
-  static bool getVariantCppTypename(nbdl_spec::RawVariantType RVT,
+  // Map nonempty variant types to the C++ template that Prefix opens
+  // if every type maps.
+  static bool getVariantCppTypename(llvm::StringRef Prefix,
+                                    llvm::ArrayRef<mlir::Type> Types,
                                     llvm::SmallVectorImpl<char>& Result) {
-    if (RVT.getTypes().empty())
+    if (Types.empty())
       return false;
-    llvm::SmallString<128> Typename("::nbdl::raw_variant<");
+    llvm::SmallString<128> Typename(Prefix);
     llvm::ListSeparator Sep;
-    for (mlir::Type T : RVT.getTypes()) {
+    for (mlir::Type T : Types) {
       Typename += Sep;
       if (!MappableToCpp::lookup(T, Typename))
         return false;
@@ -488,19 +494,18 @@ void nbdl_spec_cpp_alias_type(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateAny<mlir::Type>(Result));
 }
 
-// Create the !nbdl.struct type of a nbdl.define_struct.
+// Create the !nbdl.struct type of a nbdl.define_struct
+// or nbdl.define_alias.
 // (struct-type op)
 void nbdl_spec_struct_type(schir::Context& C, schir::ValueRefs Args) {
   if (Args.size() != 1)
     return C.RaiseError("invalid arity");
-  auto Def = dyn_cast_or_null<nbdl_spec::DefineStructOp>(
+  auto Def = dyn_cast_or_null<nbdl_spec::StructLike>(
       dyn_cast<mlir::Operation>(Args.front()));
   if (!Def)
-    return C.RaiseError("expecting nbdl.define_struct: {}", Args.front());
-  mlir::MLIRContext* Ctx = C.MLIRContext.get();
-  mlir::Type Result = nbdl_spec::StructType::get(Ctx,
-      mlir::FlatSymbolRefAttr::get(Ctx, Def.getSymName()), Def.getCpp());
-  C.Cont(C.CreateAny<mlir::Type>(Result));
+    return C.RaiseError("expecting nbdl.define_struct or nbdl.define_alias: "
+                        "{}", Args.front());
+  C.Cont(C.CreateAny<mlir::Type>(Def.getStructType()));
 }
 
 // Create a !nbdl.tag of an mlir.type.
@@ -604,18 +609,19 @@ void nbdl_spec_is_store(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(schir::Bool(V && isa<nbdl_spec::StoreType>(V.getType())));
 }
 
-// Return true if the mlir.operation is a nbdl.define_struct.
+// Return true if the mlir.operation is a nbdl.define_struct
+// or nbdl.define_alias.
 void nbdl_spec_is_define_struct(schir::Context& C, schir::ValueRefs Args) {
   if (Args.size() != 1)
     return C.RaiseError("invalid arity");
   auto* Op = dyn_cast<mlir::Operation>(Args.front());
   if (!Op)
     return C.RaiseError("expecting mlir.operation: {}", Args.front());
-  C.Cont(schir::Bool(isa<nbdl_spec::DefineStructOp>(Op)));
+  C.Cont(schir::Bool(isa<nbdl_spec::StructLike>(Op)));
 }
 
 // Return true if the mlir.operation is a nbdl.define_struct
-// that declare-cpp forward declared.
+// or nbdl.define_alias that declare-cpp forward declared.
 void nbdl_spec_is_forward_declared_struct(schir::Context& C,
                                           schir::ValueRefs Args) {
   if (Args.size() != 1)
@@ -623,8 +629,26 @@ void nbdl_spec_is_forward_declared_struct(schir::Context& C,
   auto* Op = dyn_cast<mlir::Operation>(Args.front());
   if (!Op)
     return C.RaiseError("expecting mlir.operation: {}", Args.front());
-  C.Cont(schir::Bool(isa<nbdl_spec::DefineStructOp>(Op) &&
-                     Op->hasAttr(nbdl_spec::ForwardDeclaredAttrName)));
+  auto Def = dyn_cast<nbdl_spec::StructLike>(Op);
+  C.Cont(schir::Bool(Def && Def.isForwardDeclared()));
+}
+
+// Create a !nbdl.variant of mlir.types in order.
+// (variant-type type ...)
+void nbdl_spec_variant_type(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.empty())
+    return C.RaiseError("expecting at least one type");
+  llvm::SmallVector<mlir::Type, 4> Types;
+  for (schir::Value Arg : Args) {
+    auto T = schir::any_cast<mlir::Type>(Arg);
+    if (!T)
+      return C.RaiseError("expecting a mlir.type: {}", Arg);
+    if (llvm::is_contained(Types, T))
+      return C.RaiseError("duplicate type in variant: {}", Arg);
+    Types.push_back(T);
+  }
+  C.Cont(C.CreateAny<mlir::Type>(
+      nbdl_spec::VariantType::get(C.MLIRContext.get(), Types)));
 }
 
 // Get the list of the types of the members of a nbdl.define_struct

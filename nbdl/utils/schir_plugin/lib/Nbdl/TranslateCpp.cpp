@@ -177,6 +177,8 @@ public:
     };
     if (auto FuncOp = dyn_cast<mlir::func::FuncOp>(Op))
       Check(Op, FuncOp.getFunctionType());
+    if (auto Alias = dyn_cast<DefineAliasOp>(Op))
+      Check(Op, Alias.getAliasedType());
     if (!CheckBody)
       return;
     Op->walk([&](mlir::Operation* Nested) {
@@ -398,8 +400,6 @@ public:
         return VisitType(cast<ContextOp>(Op));
       else if (isa<ConstructOp>(Op))
         return VisitType(cast<ConstructOp>(Op));
-      else if (isa<VariantOp>(Op))
-        return VisitType(cast<VariantOp>(Op));
       else if (isa<StoreComposeOp>(Op))
         return VisitType(cast<StoreComposeOp>(Op));
       else if (isa<ConstexprOp>(Op))
@@ -427,16 +427,6 @@ public:
     if (!schir::MappableToCpp::lookup(T, Typename))
       return SetError("type is not mappable to C++", Op);
     OS << Typename;
-  }
-
-  void VisitType(VariantOp Op) {
-    OS << "::nbdl::variant_holder<";
-    llvm::interleaveComma(Op.getOperands(), OS,
-        [&](mlir::Value const& Val) {
-          mlir::Value V = Val;
-          VisitType(V);
-        });
-    OS << ">";
   }
 
   void VisitType(StoreComposeOp Op) {
@@ -1104,22 +1094,34 @@ public:
 
   using NbdlSpecWriter<DefineStructWriter>::NbdlSpecWriter;
 
-  // Define a complete struct or forward declare an incomplete one
+  // Define a complete struct or alias or forward declare an incomplete one
   // marking it with ForwardDeclaredAttrName.
-  void DeclareDefineStruct(DefineStructOp Op) {
-    if (Op.isExternal() || Op.isComplete())
-      return VisitDefineStruct(Op);
+  void DeclareStructLike(StructLike Op) {
+    auto StructDef = dyn_cast<DefineStructOp>(Op.getOperation());
+    if ((StructDef && StructDef.isExternal()) || Op.isComplete())
+      return VisitStructLike(Op);
     SetLoc(Op.getLoc());
-    auto ContOp = getContOp(Op);
-    if (!ContOp)
-      return;
-    mlir::Value Result = StripStoreCasts(ContOp.getArg());
-    llvm::StringRef ClassKey = isa_and_nonnull<UnitOp>(Result.getDefiningOp())
-      ? "struct" : "class";
-    OS << ClassKey << ' ' << DropNamespacePrefix(Op.getSymName()) << ";\n";
+    llvm::StringRef ClassKey = "class";
+    if (StructDef) {
+      auto ContOp = getContOp(StructDef);
+      if (!ContOp)
+        return;
+      mlir::Value Result = StripStoreCasts(ContOp.getArg());
+      if (isa_and_nonnull<UnitOp>(Result.getDefiningOp()))
+        ClassKey = "struct";
+    }
+    OS << ClassKey << ' '
+       << DropNamespacePrefix(mlir::SymbolTable::getSymbolName(Op)) << ";\n";
     Flush();
     Op->setAttr(ForwardDeclaredAttrName,
                 mlir::UnitAttr::get(Op.getContext()));
+  }
+
+  // Define a struct or alias.
+  void VisitStructLike(StructLike Op) {
+    if (auto Alias = dyn_cast<DefineAliasOp>(Op.getOperation()))
+      return VisitDefineAlias(Alias);
+    VisitDefineStruct(cast<DefineStructOp>(Op.getOperation()));
   }
 
   void VisitDefineStruct(DefineStructOp Op) {
@@ -1144,12 +1146,31 @@ public:
       .Case<UnitOp>([&, this](auto) {
           this->CreateTag(Op.getSymName());
         })
-      .Case<ConstructOp, VariantOp>([&, this](auto ResultOp) {
+      .Case<ConstructOp>([&, this](auto ResultOp) {
           this->CreateStrongAlias(Op.getSymName(), ResultOp.getResult());
         })
       .Case<StoreComposeOp>([&, this](auto) {
           this->CreateClass(Op);
         });
+    Flush();
+  }
+
+  void VisitDefineAlias(DefineAliasOp Op) {
+    if (!Op.isComplete())
+      return SetError(("alias " + Op.getSymName() +
+                       " has a type that is not inferred").str(), Op);
+    SetLoc(Op.getLoc());
+    llvm::SmallString<64> Typename;
+    if (!schir::MappableToCpp::lookup(Op.getAliasedType(), Typename))
+      return SetError("type is not mappable to C++", Op);
+    llvm::StringRef Name = DropNamespacePrefix(Op.getSymName());
+    OS << "class " << Name << " : public nbdl::strong_alias<" << Typename
+       << "> {\n"
+          "public:\n"
+          "using Base = nbdl::strong_alias<" << Typename << ">;\n"
+          "using Base::Base;\n"
+          "using Base::operator=;\n"
+          "};\n";
     Flush();
   }
 
@@ -1357,14 +1378,14 @@ translate_cpp(schir::LexerWriterFnRef LexerWriter, mlir::Operation* Op,
     Writer.Commit();
     return std::make_tuple(std::move(Writer.ErrMsg),
                            Writer.ErrLoc, Writer.Irritant);
-  } else if (auto DefineStructOp = dyn_cast<nbdl_spec::DefineStructOp>(Op);
-             DefineStructOp && Mode != TranslateMode::LLVMWrapper) {
+  } else if (auto Def = dyn_cast<nbdl_spec::StructLike>(Op);
+             Def && Mode != TranslateMode::LLVMWrapper) {
     DefineStructWriter Writer(LexerWriter);
-    Writer.CheckLowerableStructs(Op, /*CheckBody=*/true);
+    Writer.CheckLowerableStructs(Op, /*CheckBody=*/!Def.isAlias());
     if (!Writer.CheckError() && Mode == TranslateMode::Declaration)
-      Writer.DeclareDefineStruct(DefineStructOp);
+      Writer.DeclareStructLike(Def);
     else if (!Writer.CheckError())
-      Writer.VisitDefineStruct(DefineStructOp);
+      Writer.VisitStructLike(Def);
     Writer.Commit();
     return std::make_tuple(std::move(Writer.ErrMsg),
                            Writer.ErrLoc, Writer.Irritant);

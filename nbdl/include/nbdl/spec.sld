@@ -38,6 +38,8 @@
       (load-builtin "nbdl_spec_is_define_struct"))
     (define forward-declared-struct-op?
       (load-builtin "nbdl_spec_is_forward_declared_struct"))
+    (define nbdl_spec_variant_type
+      (load-builtin "nbdl_spec_variant_type"))
     (define nbdl_spec_type_to_cpp_type
       (load-builtin "nbdl_spec_type_to_cpp_type"))
     (define nbdl_spec_cpp_alias_type
@@ -71,12 +73,15 @@
     ;; or return the mlir type as is.
     ;; Raise errors at the optional source location of T.
     (define (%cpp-or-type T . MaybeLoc)
+      (define Loc (if (pair? MaybeLoc) (car MaybeLoc) #f))
+      (define Message "expecting a type: {}")
       (cond
         ((or (string? T) (symbol? T)) (!cpp T))
         ((named-store? T) (named-store->cpp T))
-        ((named-struct? T)
-         (named-struct->type T (if (pair? MaybeLoc) (car MaybeLoc) #f)))
-        (else T)))
+        ((named-struct? T) (named-struct->type T Loc))
+        ((type? T) T)
+        (Loc (error-with-loc Loc Message T))
+        (else (error Message T))))
 
     ;; Create the !nbdl.tag of the type of a C++ constexpr value
     ;; or of an mlir type.
@@ -93,6 +98,11 @@
     ;; Create a !nbdl.store type where string-likes are lifted to C++ types.
     (define (!nbdl.store . Alts)
       (apply nbdl_spec_create_store_type
+             (map %cpp-or-type Alts)))
+
+    ;; Create a !nbdl.variant type where string-likes are lifted to C++ types.
+    (define (!variant . Alts)
+      (apply nbdl_spec_variant_type
              (map %cpp-or-type Alts)))
 
     ;; Lazily instantiate main module for all definitions.
@@ -203,7 +213,7 @@
     ;; export-shader that are lowered by finalize-module.
     (define %lower-ops '())
 
-    ;; Track Structs exported similar to %lower-ops.
+    ;; Track the structs and aliases exported similar to %lower-ops.
     (define %lowerable-struct-ops '())
 
     ;; Copy each struct definition into the lower-module
@@ -703,35 +713,6 @@
              (%single-expr Store)
              ParentStore)))))
 
-    (define (build-variant Loc Stores)
-      (define ResultT
-        (apply !nbdl.store (map get-type Stores)))
-      (result
-        (create-op
-          "nbdl.variant"
-          (loc: Loc)
-          (operands: Stores)
-          (attributes:)
-          (result-types: ResultT))))
-
-    (define (variant-aux Loc StoreExprs)
-      (%expr
-        Loc
-        (lambda (Loc Fn)
-          (%match-results
-            StoreExprs
-            (lambda (Stores)
-              (Fn (build-variant Loc Stores)))))))
-
-    (define-syntax variant
-      (syntax-rules ()
-        ((variant Store1 StoreN ...)
-         (variant-aux
-           (syntax-source-loc Store1)
-           (list
-             (%single-expr Store1)
-             (%single-expr StoreN) ...)))))
-
     (define (define-store-aux Loc BodyThunk)
       (define Parent (build-unit))
       (define (ProcessBody BodyEl)
@@ -870,6 +851,36 @@
                        (store TypenameN (init-args: InitArgsNN ...))
                        (syntax-source-loc KeyN))
                  ...)))))))
+
+    ;; Define a strong alias named Name of the type Type
+    ;; and return its named-struct.
+    (define (make-alias Loc Name Type)
+      (define Sym (%name->symbol Name))
+      (define AliasOp
+        (top-level-op
+          Loc
+          Sym
+          (lambda (SymName)
+            (define T (%cpp-or-type Type Loc))
+            (define Attrs
+              (append
+                (list (list "sym_name" (string-attr SymName))
+                      (list "aliased_type" (type-attr T)))
+                (if (%export-cpp-name? Sym)
+                  (list (list "cpp" (unit-attr)))
+                  '())))
+            (create-op* "nbdl.define_alias" Loc Attrs '() '() '()))))
+      (unless (%export-cpp-name? Sym)
+        (set! %lowerable-struct-ops
+          (cons AliasOp %lowerable-struct-ops)))
+      (make-named-struct (top-level-name Sym) AliasOp))
+
+    ;; Define a strong alias of a type.
+    (define-syntax define-alias
+      (syntax-rules ()
+        ((define-alias Name Type)
+         (define Name
+           (make-alias (syntax-source-loc Name) 'Name Type)))))
 
     ;; Denote the name of a store defined as top level operation
     ;; in the module.
@@ -2031,8 +2042,8 @@
     member-name-literal?
     member-name-type
     define-struct
+    define-alias
     store-compose
-    variant
     store
     construct
     get
@@ -2070,6 +2081,7 @@
     make-fn
     make-match-fn
     make-struct
+    make-alias
     finalize-module
     write-lower-module
 
@@ -2088,6 +2100,7 @@
     type
     type->cpp
     !cpp
+    !variant
     !nbdl.unknown
     !auto
     dump

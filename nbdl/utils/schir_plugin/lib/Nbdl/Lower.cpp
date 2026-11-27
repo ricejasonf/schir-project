@@ -84,12 +84,17 @@ struct TypeConverter : mlir::TypeConverter {
     });
     // Convert a struct to the tuple of its member types.
     addConversion([this, M](nbdl_spec::StructType T) -> mlir::Type {
-      auto Def = mlir::ModuleOp(M).lookupSymbol<nbdl_spec::DefineStructOp>(
+      auto Def = mlir::ModuleOp(M).lookupSymbol<nbdl_spec::StructLike>(
           T.getName());
       if (!Def)
         return mlir::Type();
+      // Convert an alias to the type of its aliased value.
+      if (auto Alias = dyn_cast<nbdl_spec::DefineAliasOp>(Def.getOperation()))
+        return convertType(Alias.getAliasedType());
       llvm::SmallVector<mlir::Type, 4> Ts;
-      for (auto [Name, Member] : Def.getMembers()) {
+      for (auto [Name, Member] :
+             llvm::cast<nbdl_spec::DefineStructOp>(Def.getOperation())
+               .getMembers()) {
         mlir::Type MemberT = convertType(getMemberType(Member));
         if (!MemberT)
           return mlir::Type();
@@ -117,7 +122,7 @@ struct ConversionTarget : mlir::ConversionTarget {
     // Erase these after the conversion.
     addLegalOp<nbdl_spec::UnitOp, nbdl_spec::FuncNameOp,
                nbdl_spec::MemberNameOp>();
-    addLegalOp<nbdl_spec::DefineStructOp>();
+    addLegalOp<nbdl_spec::DefineStructOp, nbdl_spec::DefineAliasOp>();
     markOpRecursivelyLegal<nbdl_spec::DefineStructOp>();
   }
 };
@@ -148,12 +153,18 @@ class LowerableTypeChecker {
         << " is visible to C++ and cannot be lowered";
       return false;
     }
-    auto Def = M.lookupSymbol<nbdl_spec::DefineStructOp>(T.getName());
+    auto Def = M.lookupSymbol<nbdl_spec::StructLike>(T.getName());
     if (!Def) {
       mlir::emitError(Loc, "struct is not defined: ") << Name;
       return false;
     }
-    for (auto [MemberName, Member] : Def.getMembers()) {
+    if (auto Alias = dyn_cast<nbdl_spec::DefineAliasOp>(Def.getOperation())) {
+      bool Result = checkAlias(Loc, Alias);
+      Structs[T] = Result;
+      return Result;
+    }
+    auto StructDef = llvm::cast<nbdl_spec::DefineStructOp>(Def.getOperation());
+    for (auto [MemberName, Member] : StructDef.getMembers()) {
       mlir::Type MemberT = getMemberType(Member);
       if (auto StructT = dyn_cast<nbdl_spec::StructType>(MemberT)) {
         if (!checkStruct(Loc, StructT))
@@ -165,6 +176,19 @@ class LowerableTypeChecker {
       }
     }
     Structs[T] = true;
+    return true;
+  }
+
+  // Check the aliased type of an alias.
+  bool checkAlias(mlir::Location Loc, nbdl_spec::DefineAliasOp Alias) {
+    mlir::Type AliasedT = Alias.getAliasedType();
+    if (auto StructT = dyn_cast<nbdl_spec::StructType>(AliasedT))
+      return checkStruct(Loc, StructT);
+    if (!isLowerableMemberType(AliasedT)) {
+      mlir::emitError(Loc, "alias ") << Alias.getSymName()
+        << " cannot be lowered since it has type " << AliasedT;
+      return false;
+    }
     return true;
   }
 
@@ -240,13 +264,24 @@ struct ExpandStructConstruct
     if (!StructT)
       return llvm::failure();
     auto M = Op->getParentOfType<mlir::ModuleOp>();
-    auto Def = M.lookupSymbol<nbdl_spec::DefineStructOp>(StructT.getName());
+    // Construct an alias as the struct that it aliases
+    // leaving any other alias to LowerConstruct.
+    nbdl_spec::StructType DefT = StructT;
+    mlir::Operation* StructDef = M.lookupSymbol(DefT.getName());
+    while (auto Alias =
+             llvm::dyn_cast_or_null<nbdl_spec::DefineAliasOp>(StructDef)) {
+      DefT = dyn_cast<nbdl_spec::StructType>(Alias.getAliasedType());
+      if (!DefT)
+        return llvm::failure();
+      StructDef = M.lookupSymbol(DefT.getName());
+    }
+    auto Def = llvm::dyn_cast_or_null<nbdl_spec::DefineStructOp>(StructDef);
     if (!Def || Def.isExternal())
-      return emitError(Op, "struct is not defined: ") << StructT.getName();
+      return emitError(Op, "struct is not defined: ") << DefT.getName();
     mlir::Block& Body = Def.getBody().front();
     if (Body.getNumArguments() != Op.getArgs().size())
       return emitError(Op, "expecting ") << Body.getNumArguments()
-        << " arguments to construct struct " << StructT.getName();
+        << " arguments to construct struct " << DefT.getName();
 
     // Get the raw value of each member.
     llvm::SmallVector<mlir::Value, 4> Members;
@@ -254,7 +289,7 @@ struct ExpandStructConstruct
       auto Lift = Member.getDefiningOp<nbdl_spec::LiftStoreOp>();
       if (!Lift)
         return emitError(Op, "unsupported member of struct ")
-          << StructT.getName() << ": " << Name;
+          << DefT.getName() << ": " << Name;
       Members.push_back(Lift.getValue());
     }
 
@@ -1043,10 +1078,10 @@ public:
       else if (isa<scf::WhileOp>(Op))
         Op->removeAttr(LoopFnAttrName);
     });
-    // Erase the struct definitions since their types are converted.
+    // Erase the struct and alias definitions since their types are converted.
     for (auto Def : llvm::make_early_inc_range(
-           M.getOps<nbdl_spec::DefineStructOp>()))
-      Def.erase();
+           M.getOps<nbdl_spec::StructLike>()))
+      Def->erase();
   }
 };
 

@@ -35,8 +35,7 @@ namespace foo {
 
   ; // Note that .first and .second are not accessible
   ; // because of implementation issues. (ie not having reflection)
-  (define-store weighted_string ()
-    (store "std::pair<int, std::string>"))
+  (define-alias weighted_string "std::pair<int, std::string>")
 
   ; // Store 3 values and the result of concatenating
   ; // the strings that match our conditional.

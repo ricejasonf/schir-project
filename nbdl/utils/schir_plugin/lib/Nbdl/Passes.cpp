@@ -1299,15 +1299,25 @@ mlir::Value getStructMember(nbdl_spec::GetOp Op, nbdl_spec::StructType StructT,
   return Member;
 }
 
-// Check that each get on a struct accesses one of its members.
+// Check that each get on a struct accesses one of its members
+// and that no get on an alias that is not visible to C++ has a key.
 llvm::LogicalResult checkStructGets(mlir::Operation* Root) {
   bool HasError = false;
   Root->walk([&](nbdl_spec::GetOp Op) {
     auto StructT = dyn_cast_or_null<nbdl_spec::StructType>(
         getSingleAlt(Op.getState()));
-    if (StructT && !Op.hasUnitKey() &&
-        !getStructMember(Op, StructT, /*EmitErrors=*/true))
+    if (!StructT || Op.hasUnitKey())
+      return;
+    nbdl_spec::StructLike Def = nbdl_spec::lookupStructLike(Op, StructT);
+    if (Def && Def.isAlias()) {
+      if (!Def.getCpp()) {
+        Op.emitError("unable to get with a key from an alias that is not "
+                     "visible to C++: ") << StructT.getName().getValue();
+        HasError = true;
+      }
+    } else if (!getStructMember(Op, StructT, /*EmitErrors=*/true)) {
       HasError = true;
+    }
   });
   return llvm::failure(HasError);
 }
@@ -1322,7 +1332,8 @@ struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
     if (!needsResolve(Op.getResult()))
       return Rewriter.notifyMatchFailure(Op, "type already resolved");
     if (auto StructT = dyn_cast_or_null<nbdl_spec::StructType>(
-          getSingleAlt(Op.getState())))
+          getSingleAlt(Op.getState()));
+        StructT && (Op.hasUnitKey() || nbdl_spec::lookupStruct(Op, StructT)))
       return inferStructGet(Op, StructT, Rewriter);
     std::string StoreTypename = getCppTypename(Op.getState());
     llvm::StringRef StoreTypeStr = StoreTypename;
@@ -1672,9 +1683,18 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
     if (!StoreAltT)
       return Rewriter.notifyMatchFailure(Op, "store is not single alt");
 
-    // Non-C++ types and structs have no mechanism to implement match.
-    std::string CppTypeStr = isa<nbdl_spec::StructType>(StoreAltT)
-      ? std::string() : getCppTypename(Store);
+    // Non-C++ types, structs, and aliases that are not visible to C++
+    // have no mechanism to implement match.
+    nbdl_spec::StructLike Def;
+    if (auto StructT = dyn_cast<nbdl_spec::StructType>(StoreAltT))
+      Def = nbdl_spec::lookupStructLike(Op, StructT);
+    bool IsCppAlias = Def && Def.isAlias() && Def.getCpp();
+    bool MayImplementMatch = IsCppAlias ||
+                             !isa<nbdl_spec::StructType>(StoreAltT);
+    std::string CppTypeStr = MayImplementMatch ? getCppTypename(Store)
+                                               : std::string();
+    if (IsCppAlias && CppTypeStr.empty())
+      return Rewriter.notifyMatchFailure(Op, "alias is forward declared");
     if (!CppTypeStr.empty()) {
       bool IsIdentity = false;
       schir::SourceLocation Loc(mlir::OpaqueLoc
