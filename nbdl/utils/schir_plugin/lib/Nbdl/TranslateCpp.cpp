@@ -469,6 +469,10 @@ public:
 
   // Print SameAs constraint given an argument name.
   void PrintCppTypeConstraint(mlir::Value Arg, mlir::Type T) {
+    // Name a C++-visible struct by its symbol.
+    if (auto StructT = dyn_cast<nbdl_spec::StructType>(T);
+        StructT && StructT.getCpp())
+      return PrintSameAsConstraint(Arg, StructT.getName().getValue());
     auto CppType = dyn_cast<nbdl_spec::CppType>(T);
     if (!CppType) {
       mlir::Operation* Op = Arg.getDefiningOp();

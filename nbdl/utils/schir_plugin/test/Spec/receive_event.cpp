@@ -60,9 +60,9 @@ namespace foo {
 
   (define html::event_data 'html::event_data)
 
-  (define-store my_context (Id)
-    (store-compose '.nocopy (store 'noncopyable))
-    (store-compose '.id (store 'int (init-args: Id))))
+  (define-struct my_context (Id)
+    (member: '.nocopy 'noncopyable (init-args:))
+    (member: '.id 'int (init-args: Id)))
 
   (define-match-fn some_event_handler (Ctx Fn)
     (visit 'nbdl::assign

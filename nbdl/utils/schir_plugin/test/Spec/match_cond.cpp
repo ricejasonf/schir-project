@@ -40,14 +40,11 @@ namespace foo {
 
   ; // Store 3 values and the result of concatenating
   ; // the strings that match our conditional.
-  (define-store context (arg1 arg2 arg3)
-    (store-compose '.val1 (store 'weighted_string
-                            (init-args: arg1)))
-    (store-compose '.val2 (store 'weighted_string
-                            (init-args: arg2)))
-    (store-compose '.val3 (store 'weighted_string
-                            (init-args: arg3)))
-    (store-compose '.result_val (store 'std::string)))
+  (define-struct context (arg1 arg2 arg3)
+    (member: '.val1 'weighted_string (init-args: arg1))
+    (member: '.val2 'weighted_string (init-args: arg2))
+    (member: '.val3 'weighted_string (init-args: arg3))
+    (member: '.result_val 'std::string (init-args:)))
 
   ; // Concatenate values with keys greater than 42.
   (define-match-fn combo_concat (context fn)

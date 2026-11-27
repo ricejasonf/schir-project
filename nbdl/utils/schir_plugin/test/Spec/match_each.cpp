@@ -25,13 +25,10 @@ using arr_vec = std::array<std::vector<int>, 3>;
     flatten
     each_of_second)
 
-  (define-store context (Lol MessageReceiver)
-    (store-compose '.lol
-      (store '|arr_vec<3>|
-             (init-args: Lol)))
-    (store-compose '.receiver
-      (store '|std::reference_wrapper<std::vector<int>>|
-             (init-args: MessageReceiver))))
+  (define-struct context (Lol MessageReceiver)
+    (member: '.lol '|arr_vec<3>| (init-args: Lol))
+    (member: '.receiver '|std::reference_wrapper<std::vector<int>>|
+             (init-args: MessageReceiver)))
 
   (define-match-fn flatten (Context Fn)
     (match Context

@@ -39,20 +39,20 @@ using fav_games = std::unordered_map<std::string, std::string>;
     apply_message)
 
   ; // Add to an integer sum.
-  (define-store message_1 (id)
-    (store-compose '.value (store 'int (init-args: id))))
+  (define-struct message_1 (id)
+    (member: '.value 'int (init-args: id)))
 
   ; // Associate a player with a favorite game. (just strings)
-  (define-store message_2 (name fav-game)
-    (store-compose '.name (store 'std::string (init-args: name)))
-    (store-compose '.fav_game (store 'std::string (init-args: fav-game))))
+  (define-struct message_2 (name fav-game)
+    (member: '.name 'std::string (init-args: name))
+    (member: '.fav_game 'std::string (init-args: fav-game)))
 
   ; // Remove a player from the favorite games table.
-  (define-store message_3 (name)
-    (store-compose '.name (store 'std::string (init-args: name))))
+  (define-struct message_3 (name)
+    (member: '.name 'std::string (init-args: name)))
 
   ; // A tag.
-  (define-store message_4 ())
+  (define-struct message_4 ())
 
   ; // A strong alias to a variant that implements nbdl::match.
   (define-store message ()
