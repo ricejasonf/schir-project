@@ -511,7 +511,7 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
     The block arguments are the constructor arguments.
 
     If no region exists, then the operation is considered external.
-    In C++, a struct type or nbdl::strong_alias is created.
+    In C++, a struct type is created.
     Also in C++, the symbol should be a fully namespace qualified C++ type name.
 
     Use ContOp to terminate and finalized the object.

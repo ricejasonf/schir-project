@@ -1146,9 +1146,6 @@ public:
       .Case<UnitOp>([&, this](auto) {
           this->CreateTag(Op.getSymName());
         })
-      .Case<ConstructOp>([&, this](auto ResultOp) {
-          this->CreateStrongAlias(Op.getSymName(), ResultOp.getResult());
-        })
       .Case<StoreComposeOp>([&, this](auto) {
           this->CreateClass(Op);
         });
@@ -1177,20 +1174,6 @@ public:
   void CreateTag(llvm::StringRef Name) {
     Name = DropNamespacePrefix(Name);
     OS << "struct " << Name << " { };\n";
-  }
-
-  void CreateStrongAlias(llvm::StringRef Name, mlir::Value V) {
-    Name = DropNamespacePrefix(Name);
-    OS << "class " << Name << " : public nbdl::strong_alias<";
-    VisitType(V);
-    OS << "> {\n"
-          "public:\n"
-          "using Base = nbdl::strong_alias<";
-    VisitType(V);
-    OS << ">;\n";
-    OS << "using Base::Base;\n";
-    OS << "using Base::operator=;\n";
-    OS << "};\n";
   }
 
   void CreateClass(DefineStructOp Op) {

@@ -69,7 +69,7 @@
     (define (!cpp Typename)
       (nbdl_spec_cpp_alias_type Typename))
 
-    ;; Lift a string-like, named-store, or named-struct to its type
+    ;; Lift a string-like or named-struct to its type
     ;; or return the mlir type as is.
     ;; Raise errors at the optional source location of T.
     (define (%cpp-or-type T . MaybeLoc)
@@ -77,7 +77,6 @@
       (define Message "expecting a type: {}")
       (cond
         ((or (string? T) (symbol? T)) (!cpp T))
-        ((named-store? T) (named-store->cpp T))
         ((named-struct? T) (named-struct->type T Loc))
         ((type? T) T)
         (Loc (error-with-loc Loc Message T))
@@ -737,24 +736,6 @@
                    (attributes:)
                    (result-types:)))
 
-    ; A StoreFunctional either a Store (operation) or a
-    ;   map: ParentStore -> NewStore.
-    ; These are created using syntax like `store` or `store-compose`.
-    (define-syntax define-store
-      (syntax-rules ()
-        ((define-store Name (InitParams ...) StoreFunctionalN ...)
-         (define Name
-           (make-named-store
-             (top-level-name 'Name)
-             (%define-struct-op
-               (syntax-source-loc Name)
-               'Name
-               (length '(InitParams ...))
-               (%export-cpp-name? 'Name)
-               (lambda (ProcessBody InitParams ...)
-                 ;; Ensure nonempty lambda.
-                 (ProcessBody StoreFunctionalN) ... #t)))))))
-
     ;; Return #t if the symbol Name is exported to C++.
     (define (%export-cpp-name? Name)
       (and (memq Name export-cpp-names) #t))
@@ -881,18 +862,6 @@
         ((define-alias Name Type)
          (define Name
            (make-alias (syntax-source-loc Name) 'Name Type)))))
-
-    ;; Denote the name of a store defined as top level operation
-    ;; in the module.
-    (define-record-type <named-store>
-      (make-named-store SymName DefineStructOp)
-      named-store?
-      (SymName named-store-sym-name)
-      (DefineStructOp named-store-op))
-
-    ;; Convert a named-store to a c++ type.
-    (define (named-store->cpp NamedStore)
-      (!cpp (named-store-sym-name NamedStore)))
 
     ;; Denote the name of a struct defined via define-struct.
     (define-record-type <named-struct>
@@ -1902,8 +1871,6 @@
         (cond
           ((named-fn? Name)
             (named-fn-op Name))
-          ((named-store? Name)
-            (named-store-op Name))
           ((named-struct? Name)
             (named-struct-op Name))
          (else (module-lookup (%main-module) Name))))
@@ -2031,7 +1998,6 @@
 
   ) ; end of... begin
   (export
-    define-store
     make-path-spec
     path-spec?
     path-spec-root
