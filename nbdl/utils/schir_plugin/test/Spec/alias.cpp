@@ -38,8 +38,13 @@ struct int_sink {
             named_point
             same_weight
             same_message
-            number_kind)
-(export-c-internal make_span)
+            number_kind
+            meters
+            feet
+            length
+            length_kind)
+(export-c-internal make_span span_tag)
+(export-c run_span)
 
 ; // Alias a C++ type, a variant_holder, a std::variant and a struct.
 ; // CHECK: "nbdl.define_alias"() <{aliased_type = !nbdl.cpp<"int">
@@ -81,6 +86,21 @@ struct int_sink {
     ('float => (lambda (X) (visit Sink 2))))
   (return))
 
+; // Select an alternative by alias in a variant of two aliases of one type.
+(define-alias meters 'int)
+(define-alias feet 'int)
+(define-alias length "std::variant<foo::meters, foo::feet>")
+
+; // CHECK-LABEL: func.func @"::foo::length_kind"
+; // CHECK: "nbdl.match"
+; // CHECK-NEXT: ^bb0(%{{.*}}: !nbdl.store<!nbdl.struct<@"::foo::meters", cpp>>):
+; // CHECK: ^bb0(%{{.*}}: !nbdl.store<!nbdl.struct<@"::foo::feet", cpp>>):
+(define-fn length_kind ((L : length) (Sink : 'foo::int_sink)) -> ()
+  (match (lift-store L)
+    (meters => (lambda (X) (visit Sink 1)))
+    (feet => (lambda (X) (visit Sink 2))))
+  (return))
+
 ; // Lower an alias of a struct to the struct.
 (define-struct seg_s (A B)
   (member: '.a f32 (init-args: A))
@@ -90,11 +110,23 @@ struct int_sink {
 ; // LOWER-LABEL: func.func @"::foo::make_span"
 ; // LOWER-SAME: -> !nbdl.tuple<f32, f32>
 ; // LOWER: "nbdl.tuple_pack"(%arg0, %arg1)
+(define-fn make_span ((A : f32) (B : f32)) -> (span_s)
+  (return (construct span_s A B)))
+
+; // Lower a unit match on an alias of a struct to the identity.
+; // LOWER-LABEL: func.func @"::foo::span_tag"
+; // LOWER-SAME: (%arg0: !nbdl.tuple<f32, f32>, %arg1: i32) -> i32
+; // LOWER-NEXT: return %arg1 : i32
 ; // Erase the alias definitions from the lowered module.
 ; // LOWER-NOT: "nbdl.define_alias"
 ; // LOWER: module @nbdl_spec_module_cpp
-(define-fn make_span ((A : f32) (B : f32)) -> (span_s)
-  (return (construct span_s A B)))
+(define-fn span_tag ((S : span_s) (K : i32)) -> (i32)
+  (match (lift-store S)
+    (span_s => (lambda (X) (return K)))))
+
+; // Pass an alias between lowered functions in a program that is run.
+(define-fn run_span ((A : f32) (B : f32) (K : i32)) -> (i32)
+  (return (visit span_tag (visit make_span A B) K)))
 
 (write-lower-module)
 (write-nbdl-module (finalize-module))
@@ -118,4 +150,9 @@ int main() {
   SCHIR_ASSERT(Kind == 1);
   foo::number_kind(foo::number(1.0f), foo::int_sink{&Kind});
   SCHIR_ASSERT(Kind == 2);
+  foo::length_kind(foo::length(foo::meters(3)), foo::int_sink{&Kind});
+  SCHIR_ASSERT(Kind == 1);
+  foo::length_kind(foo::length(foo::feet(3)), foo::int_sink{&Kind});
+  SCHIR_ASSERT(Kind == 2);
+  SCHIR_ASSERT(foo::run_span(1.0f, 2.0f, 7) == 7);
 }
