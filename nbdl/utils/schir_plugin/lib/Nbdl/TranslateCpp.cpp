@@ -539,18 +539,6 @@ private:
    ************************************/
 
 protected:
-  void VisitRegion(mlir::Region& R) {
-    if (!R.hasOneBlock())
-      return SetError("expecting a region with a single block",
-                      R.getParentOp());
-    for (mlir::Operation& Op : R.front())
-      Visit(&Op);
-  }
-
-private:
-  // Map each loop to the name of its recursive lambda.
-  llvm::DenseMap<mlir::Operation*, std::string> LoopNames;
-
   // Write an operation as a C++ statement.
   void Visit(mlir::Operation* Op) {
     Flush();
@@ -589,6 +577,18 @@ private:
     else
       return SetError("unhandled operation: {}", Op);
   }
+
+  void VisitRegion(mlir::Region& R) {
+    if (!R.hasOneBlock())
+      return SetError("expecting a region with a single block",
+                      R.getParentOp());
+    for (mlir::Operation& Op : R.front())
+      Visit(&Op);
+  }
+
+private:
+  // Map each loop to the name of its recursive lambda.
+  llvm::DenseMap<mlir::Operation*, std::string> LoopNames;
 
   void Visit(ReturnOp Op) {
     // Reject a return that would return from a lambda.
@@ -1203,10 +1203,51 @@ private:
     llvm::interleaveComma(Op.getMembers(), OS,
         [&](DefineMemberOp Member) {
           OS << Member.getName() << '(';
-          WriteInitArgs(Member);
+          if (isInlineInit(Member))
+            WriteInitArgs(Member);
+          else
+            WriteInitLambda(Member);
           OS << ')';
         });
     OS << "\n{ }\n";
+  }
+
+  // Return true if the init-args of Member are written without its ops.
+  static bool isInlineInit(DefineMemberOp Member) {
+    mlir::Operation* Value = Member.getValue().getDefiningOp();
+    return llvm::all_of(Member.getInit().front(), [&](mlir::Operation& Op) {
+      return &Op == Value ||
+             isa<ContOp, LiteralOp, ConstexprOp, ConstOp, FuncNameOp, TagOp,
+                 LiftStoreOp, UnwrapOp>(Op);
+    });
+  }
+
+  // Write an immediately invoked lambda that runs the ops of Member and
+  // returns its constructed value.
+  //  [&]() -> T {
+  //    ...
+  //    return T(init_arg...);
+  //  }()
+  void WriteInitLambda(DefineMemberOp Member) {
+    auto Construct = Member.getValue().getDefiningOp<ConstructOp>();
+    if (!Construct)
+      return SetError("unsupported member value (WriteInitLambda)", Member);
+    mlir::Block& Init = Member.getInit().front();
+    if (Construct->getNextNode() != Init.getTerminator())
+      return SetError("expecting the member value to be constructed last",
+                      Member);
+    ValueMapScope Scope(ValueMap);
+    OS << "[&]() -> ";
+    WriteCppTypename(Member, Construct.getType());
+    OS << " {\n";
+    for (mlir::Operation& Op : llvm::make_range(Init.begin(),
+                                                Construct->getIterator()))
+      Visit(&Op);
+    OS << "return ";
+    WriteCppTypename(Member, Construct.getType());
+    OS << '(';
+    WriteInitArgs(Member);
+    OS << ");\n}()";
   }
 
   void WriteInitArgs(DefineMemberOp Member) {

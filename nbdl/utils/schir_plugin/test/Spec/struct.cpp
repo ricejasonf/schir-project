@@ -29,6 +29,10 @@ struct int_sink {
   }
 };
 
+inline int twice(int X) {
+  return X * 2;
+}
+
 #pragma schir_scheme
 {
 (import (nbdl spec)
@@ -40,6 +44,7 @@ struct int_sink {
 (export-cpp point
             marker
             marked_int
+            doubled_int
             make_int
             make_point_y)
 
@@ -54,6 +59,11 @@ struct int_sink {
 (define-struct marked_int (X)
   (member: '.mark marker (init-args:))
   (member: '.x 'int (init-args: X)))
+
+; // Define a struct with a member computed from a visit.
+(define-struct doubled_int (X)
+  (member: '.x 'int (init-args: X))
+  (member: '.twice 'int (init-args: (visit 'foo::twice X))))
 
 ; // Construct an object.
 ; // CHECK-LABEL: func.func @"::foo::make_int"
@@ -145,6 +155,10 @@ int main() {
   auto M = foo::marked_int(7);
   SCHIR_ASSERT(M.x == 7);
   static_assert(std::is_same_v<decltype(M.mark), foo::marker>);
+
+  auto D = foo::doubled_int(3);
+  SCHIR_ASSERT(D.x == 3);
+  SCHIR_ASSERT(D.twice == 6);
 
   SCHIR_ASSERT(foo::make_int() == 5);
 
