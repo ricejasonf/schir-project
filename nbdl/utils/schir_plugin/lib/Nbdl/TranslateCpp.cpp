@@ -38,31 +38,24 @@ using llvm::isa;
 using llvm::cast;
 using llvm::dyn_cast;
 
-template <typename Derived>
 class NbdlSpecWriter {
-public:
-  // Map mlir values to names within a function scope.
-  using ValueMapTy = llvm::ScopedHashTable<mlir::Value, llvm::StringRef>;
-  using ValueMapScope = typename ValueMapTy::ScopeTy;
-
-  ValueMapTy ValueMap;
-  llvm::BumpPtrAllocator StringHeap;
-  // Irritant may be nullptr even with error present.
-  mlir::Operation* Irritant = nullptr;
-  std::string ErrMsg;
-  schir::SourceLocationEncoding* ErrLoc;
-  schir::SourceLocation CurLoc;
-
   schir::LexerWriterFnRef LexerWriter;
   std::string OutputBuffer;
   // Hold the flushed output until it is committed.
   llvm::SmallVector<std::pair<schir::SourceLocation, std::string>, 0> Chunks;
-  llvm::raw_string_ostream OS;
-
-  // Track number of members of context
-  // to generate anonymous identifiers if needed.
-  unsigned CurrentMemberCount = 0;
+  llvm::BumpPtrAllocator StringHeap;
   unsigned CurrentAnonVarCount = 0;
+
+public:
+  // Map mlir values to names within a function scope.
+  using ValueMapTy = llvm::ScopedHashTable<mlir::Value, llvm::StringRef>;
+  using ValueMapScope = ValueMapTy::ScopeTy;
+
+  // Irritant may be nullptr even with error present.
+  mlir::Operation* Irritant = nullptr;
+  std::string ErrMsg;
+  schir::SourceLocationEncoding* ErrLoc;
+
   NbdlSpecWriter(schir::LexerWriterFnRef LexerWriter)
     : LexerWriter(LexerWriter),
       OS(OutputBuffer)
@@ -70,6 +63,212 @@ public:
 
   ValueMapScope MakeValueMapScope() {
     return ValueMapScope(ValueMap);
+  }
+
+  // Write the flushed output to the lexer unless there is an error.
+  void Commit() {
+    Flush();
+    if (!CheckError())
+      for (auto& [Loc, Buffer] : Chunks)
+        LexerWriter(Loc, llvm::StringRef(Buffer));
+    Chunks.clear();
+  }
+
+  bool CheckError() {
+    //  - Returns true if there is an error.
+    return !ErrMsg.empty();
+  }
+
+  // Set an error if a type of Op, or of an operation in its regions if
+  // CheckBody is true, contains a struct that is not visible to C++.
+  void CheckLowerableStructs(mlir::Operation* Op, bool CheckBody) {
+    auto Check = [&](mlir::Operation* User, mlir::Type T) {
+      if (nbdl_spec::StructType StructT =
+            nbdl_spec::findLowerableStruct(T))
+        SetError(("lowerable struct cannot be used by C++: " +
+                  StructT.getName().getValue()).str(), User);
+    };
+    if (auto FuncOp = dyn_cast<mlir::func::FuncOp>(Op))
+      Check(Op, FuncOp.getFunctionType());
+    if (auto Alias = dyn_cast<DefineAliasOp>(Op))
+      Check(Op, Alias.getAliasedType());
+    if (!CheckBody)
+      return;
+    Op->walk([&](mlir::Operation* Nested) {
+      for (mlir::Type T : Nested->getResultTypes())
+        Check(Nested, T);
+      for (mlir::Region& R : Nested->getRegions())
+        for (mlir::BlockArgument Arg : R.getArguments())
+          Check(Nested, Arg.getType());
+    });
+  }
+
+  llvm::StringRef SetLocalVal(mlir::Value V, llvm::Twine Twine) {
+    llvm::SmallString<128> NameTemp;
+    Twine.toVector(NameTemp);
+    // Store the string to have a reliable llvm::StringRef.
+    llvm::StringRef Name = NameTemp.str().copy(StringHeap);
+    ValueMap.insert(V, Name);
+
+    return Name;
+  }
+
+  // Indicate if the value is printed directly or bound to variable.
+  // The C++ object of a store with a single alternative
+  // is its contained value so lifting and unwrapping
+  // are the identity in C++.
+  static mlir::Value StripStoreCasts(mlir::Value V) {
+    while (isa_and_nonnull<LiftStoreOp, UnwrapOp>(V.getDefiningOp()))
+      V = V.getDefiningOp()->getOperand(0);
+    return V;
+  }
+
+  void WriteVisitExpr(VisitOp Op) {
+    //nbdl_spec::WriteExprFn WriteExprFn = [&](mlir::Value V) { WriteExpr(V); };
+    if (Op.getSfinae()) {
+      // Make a sfinae thunk callable wrapper.
+      mlir::Value Fn = Op.getFn();
+      mlir::OperandRange Args = Op.getArgs();
+      // Map the values that are written (ie without store casts.)
+      llvm::SmallVector<mlir::Value, 8> WrapperArgs;
+      if (!Fn.getDefiningOp<nbdl_spec::MemberNameOp>())
+        WrapperArgs.push_back(StripStoreCasts(Fn));
+      for (mlir::Value Arg : Args)
+        WrapperArgs.push_back(StripStoreCasts(Arg));
+      // Remove constant values that are written directly.
+      llvm::erase_if(WrapperArgs, IsConstantLike);
+      bool IsMemberCall = Fn.getDefiningOp<nbdl_spec::MemberNameOp>();
+
+      { // Begin scope for lambda param vars.
+        ValueMapScope Scope(ValueMap);
+        OS << "::nbdl::detail::sfinae{[](";
+        llvm::interleave(WrapperArgs, OS,
+            [&](mlir::Value V) {
+              OS << "auto&& " << SetLocalVarName(V, "thunk_arg_");
+            }, ", ");
+        OS << ") -> decltype(auto)\n requires(requires { ";
+        WriteVisitExprBare(Op); // Inside requires clause
+        OS << "; })\n"; // End requires clause.
+
+        OS << "{ return ";
+        WriteVisitExprBare(Op);  // Evaluated expression
+        OS << "; }}";
+      } // End lambda args scope.
+
+      // Call args
+      OS << '(';
+      llvm::interleave(WrapperArgs, OS,
+          [&](mlir::Value V) {
+            WriteExpr(V);
+          }, ", ");
+      OS << ')';
+    } else {
+      WriteVisitExprBare(Op);
+    }
+  }
+
+protected:
+  ValueMapTy ValueMap;
+  schir::SourceLocation CurLoc;
+  llvm::raw_string_ostream OS;
+
+  void SetLoc(mlir::Location MLoc) {
+    auto Loc = schir::SourceLocation(mlir::OpaqueLoc
+      ::getUnderlyingLocationOrNull<schir::SourceLocationEncoding*>(MLoc));
+    assert(Loc.isValid() && "expecting valid source location");
+    CurLoc = Loc;
+  }
+
+  void Flush() {
+    if (OutputBuffer.empty())
+      return;
+    Chunks.emplace_back(CurLoc, OutputBuffer);
+    OutputBuffer.clear();
+  }
+
+  void SetError(llvm::StringRef Msg, mlir::Operation* Op) {
+    if (!ErrMsg.empty())
+      return;
+
+    SetError(Op->getLoc(), Msg);
+    Irritant = Op;
+  }
+
+  // Stream the value with the source location from
+  // a corresponding operation.
+  void PrintLocalVal(mlir::Value V) {
+    auto LocScope = MakeLocRAII(V);
+    SetLocFromValue(V);
+    OS << GetLocalVal(V);
+  }
+
+  // Use for variables names to suffix with a unique counter value.
+  llvm::StringRef SetLocalVarName(mlir::Value V, llvm::StringRef Name) {
+    return SetLocalVal(V,
+      llvm::Twine(Name).concat(
+          llvm::Twine(CurrentAnonVarCount++)));
+  }
+
+  llvm::StringRef DropNamespacePrefix(llvm::StringRef Name) const {
+    // TODO Drop the namespace prefix that should be given to us
+    //      (ie a member of this base class.)
+    // Blindly, strip the namespace qualifiers.
+    auto [Front, Back] = Name.rsplit("::");
+    return (Back.empty()) ? Front : Back;
+  }
+
+  void WriteExpr(mlir::Value V, bool IsFwd = false) {
+    if (StripStoreCasts(V) != V) {
+      WriteExpr(StripStoreCasts(V), IsFwd);
+    } else if (auto Op = V.getDefiningOp<LiteralOp>()) {
+      WriteExpr(Op);
+    } else if (auto Op = V.getDefiningOp<ConstexprOp>()) {
+      WriteExpr(Op);
+    } else if (auto Op = V.getDefiningOp<ConstOp>()) {
+      WriteExpr(Op);
+    } else if (auto Op = V.getDefiningOp<FuncNameOp>()) {
+      WriteExpr(Op);
+    } else if (auto Op = V.getDefiningOp<TagOp>()) {
+      WriteExpr(Op);
+    } else {
+      if (IsFwd) {
+        OS << "static_cast<decltype(";
+        PrintLocalVal(V);
+        OS << ")>(";
+        PrintLocalVal(V);
+        OS << ")";
+      } else {
+        PrintLocalVal(V);
+      }
+    }
+  }
+
+  // Special function to denote that we already checked for multiple uses.
+  void WriteLastUseForwardedExpr(mlir::Value V) {
+    WriteExpr(V, /*IsFwd=*/true);
+  }
+
+  // Write the C++ typename that a type maps to.
+  void WriteCppTypename(mlir::Operation* Op, mlir::Type T) {
+    llvm::SmallString<64> Typename;
+    if (!schir::MappableToCpp::lookup(T, Typename))
+      return SetError("type is not mappable to C++", Op);
+    OS << Typename;
+  }
+
+  void PrintSameAsConstraint(mlir::Value Arg, llvm::StringRef TypeStr) {
+    llvm::StringRef ArgStr = GetLocalVal(Arg);
+    OS << "::nbdl::SameAs<decltype(" << ArgStr << "), " << TypeStr << "> ";
+  }
+
+private:
+  void SetError(mlir::Location Loc, llvm::StringRef Msg) {
+    if (!ErrMsg.empty())
+      return;
+
+    ErrMsg = Msg.str();
+    ErrLoc = mlir::OpaqueLoc
+      ::getUnderlyingLocationOrNull<schir::SourceLocationEncoding*>(Loc);
   }
 
   class LocRAII {
@@ -105,13 +304,6 @@ public:
     return LocRAII(*this, V);
   }
 
-  void SetLoc(mlir::Location MLoc) {
-    auto Loc = schir::SourceLocation(mlir::OpaqueLoc
-      ::getUnderlyingLocationOrNull<schir::SourceLocationEncoding*>(MLoc));
-    assert(Loc.isValid() && "expecting valid source location");
-    CurLoc = Loc;
-  }
-
   void SetLocFromValue(mlir::Value V) {
     mlir::Operation* Op = nullptr;
     if (mlir::Operation* DefOp = V.getDefiningOp()) {
@@ -122,72 +314,6 @@ public:
     }
     assert(Op && "expecting value attached to operation");
     SetLoc(Op->getLoc());
-  }
-
-  void Flush() {
-    if (OutputBuffer.empty())
-      return;
-    Chunks.emplace_back(CurLoc, OutputBuffer);
-    OutputBuffer.clear();
-  }
-
-  // Write the flushed output to the lexer unless there is an error.
-  void Commit() {
-    Flush();
-    if (!CheckError())
-      for (auto& [Loc, Buffer] : Chunks)
-        LexerWriter(Loc, llvm::StringRef(Buffer));
-    Chunks.clear();
-  }
-
-  Derived& getDerived() {
-    return static_cast<Derived&>(*this);
-  }
-
-  bool CheckError() {
-    //  - Returns true if there is an error.
-    return !ErrMsg.empty();
-  }
-
-  void SetError(mlir::Location Loc, llvm::StringRef Msg) {
-    if (!ErrMsg.empty())
-      return;
-
-    ErrMsg = Msg.str();
-    ErrLoc = mlir::OpaqueLoc
-      ::getUnderlyingLocationOrNull<schir::SourceLocationEncoding*>(Loc);
-  }
-
-  void SetError(llvm::StringRef Msg, mlir::Operation* Op) {
-    if (!ErrMsg.empty())
-      return;
-
-    SetError(Op->getLoc(), Msg);
-    Irritant = Op;
-  }
-
-  // Set an error if a type of Op, or of an operation in its regions if
-  // CheckBody is true, contains a struct that is not visible to C++.
-  void CheckLowerableStructs(mlir::Operation* Op, bool CheckBody) {
-    auto Check = [&](mlir::Operation* User, mlir::Type T) {
-      if (nbdl_spec::StructType StructT =
-            nbdl_spec::findLowerableStruct(T))
-        SetError(("lowerable struct cannot be used by C++: " +
-                  StructT.getName().getValue()).str(), User);
-    };
-    if (auto FuncOp = dyn_cast<mlir::func::FuncOp>(Op))
-      Check(Op, FuncOp.getFunctionType());
-    if (auto Alias = dyn_cast<DefineAliasOp>(Op))
-      Check(Op, Alias.getAliasedType());
-    if (!CheckBody)
-      return;
-    Op->walk([&](mlir::Operation* Nested) {
-      for (mlir::Type T : Nested->getResultTypes())
-        Check(Nested, T);
-      for (mlir::Region& R : Nested->getRegions())
-        for (mlir::BlockArgument Arg : R.getArguments())
-          Check(Nested, Arg.getType());
-    });
   }
 
   void SetErrorV(llvm::StringRef Msg, mlir::Value V) {
@@ -211,57 +337,9 @@ public:
     return Name;
   }
 
-  // Stream the value with the source location from
-  // a corresponding operation.
-  void PrintLocalVal(mlir::Value V) {
-    auto LocScope = MakeLocRAII(V);
-    SetLocFromValue(V);
-    OS << GetLocalVal(V);
-  }
-
-  llvm::StringRef SetLocalVal(mlir::Value V, llvm::Twine Twine) {
-    llvm::SmallString<128> NameTemp;
-    Twine.toVector(NameTemp);
-    // Store the string to have a reliable llvm::StringRef.
-    llvm::StringRef Name = NameTemp.str().copy(StringHeap);
-    ValueMap.insert(V, Name);
-
-    return Name;
-  }
-
-  // Use for variables names to suffix with a unique counter value.
-  llvm::StringRef SetLocalVarName(mlir::Value V, llvm::StringRef Name) {
-    return SetLocalVal(V,
-      llvm::Twine(Name).concat(
-          llvm::Twine(CurrentAnonVarCount++)));
-  }
-
-  llvm::StringRef SetLocalVarName(mlir::Value V) {
-    // Create anonymous name for variable.
-    return SetLocalVarName(V, "anon_");
-  }
-
-  llvm::StringRef DropNamespacePrefix(llvm::StringRef Name) const {
-    // TODO Drop the namespace prefix that should be given to us
-    //      (ie a member of this base class.)
-    // Blindly, strip the namespace qualifiers.
-    auto [Front, Back] = Name.rsplit("::");
-    return (Back.empty()) ? Front : Back;
-  }
-
   /************************************
    *********** Expr Printing **********
    ************************************/
-
-  // Indicate if the value is printed directly or bound to variable.
-  // The C++ object of a store with a single alternative
-  // is its contained value so lifting and unwrapping
-  // are the identity in C++.
-  static mlir::Value StripStoreCasts(mlir::Value V) {
-    while (isa_and_nonnull<LiftStoreOp, UnwrapOp>(V.getDefiningOp()))
-      V = V.getDefiningOp()->getOperand(0);
-    return V;
-  }
 
   static constexpr
   auto  IsConstantLike = [](mlir::Value V) -> bool {
@@ -287,30 +365,24 @@ public:
     OS << ")";
   }
 
-  void WriteExpr(mlir::Value V, bool IsFwd = false) {
-    if (StripStoreCasts(V) != V) {
-      WriteExpr(StripStoreCasts(V), IsFwd);
-    } else if (auto Op = V.getDefiningOp<LiteralOp>()) {
-      WriteExpr(Op);
-    } else if (auto Op = V.getDefiningOp<ConstexprOp>()) {
-      WriteExpr(Op);
-    } else if (auto Op = V.getDefiningOp<ConstOp>()) {
-      WriteExpr(Op);
-    } else if (auto Op = V.getDefiningOp<FuncNameOp>()) {
-      WriteExpr(Op);
-    } else if (auto Op = V.getDefiningOp<TagOp>()) {
-      WriteExpr(Op);
+  void WriteVisitExprBare(VisitOp Op) {
+    mlir::Value Fn = Op.getFn();
+    unsigned NumArgs = Op.getArgs().size();
+    unsigned FirstArg = 0;
+    if (auto MemberNameOp = Fn.getDefiningOp<nbdl_spec::MemberNameOp>()) {
+      assert(NumArgs > 0 && "member call should have at least one argument");
+      WriteVisitArg(Op, 0);
+      OS << '.' << MemberNameOp.getName();
+      FirstArg = 1;
     } else {
-      if (IsFwd) {
-        OS << "static_cast<decltype(";
-        PrintLocalVal(V);
-        OS << ")>(";
-        PrintLocalVal(V);
-        OS << ")";
-      } else {
-        PrintLocalVal(V);
-      }
+      WriteExpr(Op.getFn());
     }
+    OS << '(';
+    llvm::interleave(llvm::seq(FirstArg, NumArgs), OS,
+          [&](unsigned Index) {
+            WriteVisitArg(Op, Index);
+          }, ", ");
+    OS << ")";
   }
 
   // Write the name expr possibly as a forwarded expr.
@@ -322,11 +394,6 @@ public:
     // Check that V has exactly one use that is not borrowed
     // and that it appears last in... the block??
     WriteExpr(V, /*IsFwd=*/false);
-  }
-
-  // Special function to denote that we already checked for multiple uses.
-  void WriteLastUseForwardedExpr(mlir::Value V) {
-    WriteExpr(V, /*IsFwd=*/true);
   }
 
   void WriteExpr(TagOp Op) {
@@ -421,14 +488,6 @@ public:
     WriteCppTypename(Op, Op.getResult().getType());
   }
 
-  // Write the C++ typename that a type maps to.
-  void WriteCppTypename(mlir::Operation* Op, mlir::Type T) {
-    llvm::SmallString<64> Typename;
-    if (!schir::MappableToCpp::lookup(T, Typename))
-      return SetError("type is not mappable to C++", Op);
-    OS << Typename;
-  }
-
   void VisitType(StoreComposeOp Op) {
     OS << "::nbdl::store_composite<";
     assert(!Op.hasUnitKey() &&
@@ -475,23 +534,24 @@ public:
     PrintSameAsConstraint(Arg, TypeStr);
   }
 
-  void PrintSameAsConstraint(mlir::Value Arg, llvm::StringRef TypeStr) {
-    llvm::StringRef ArgStr = GetLocalVal(Arg);
-    OS << "::nbdl::SameAs<decltype(" << ArgStr << "), " << TypeStr << "> ";
+  /************************************
+   ******** Statement Printing ********
+   ************************************/
+
+protected:
+  void VisitRegion(mlir::Region& R) {
+    if (!R.hasOneBlock())
+      return SetError("expecting a region with a single block",
+                      R.getParentOp());
+    for (mlir::Operation& Op : R.front())
+      Visit(&Op);
   }
-};
 
-class FuncWriter : public NbdlSpecWriter<FuncWriter> {
-  public:
-  using NbdlSpecWriter<FuncWriter>::NbdlSpecWriter;
-
-  // Write C++ forward declarations.
-  bool IsDeclaration = false;
-  // Write a function that calls a function lowered to LLVM via its C adapter.
-  bool IsLLVMWrapper = false;
+private:
   // Map each loop to the name of its recursive lambda.
   llvm::DenseMap<mlir::Operation*, std::string> LoopNames;
 
+  // Write an operation as a C++ statement.
   void Visit(mlir::Operation* Op) {
     Flush();
     if (CheckError()) return;
@@ -509,7 +569,6 @@ class FuncWriter : public NbdlSpecWriter<FuncWriter> {
     else if (isa<MatchEachOp>(Op))    return Visit(cast<MatchEachOp>(Op));
     else if (isa<LoopOp>(Op))         return Visit(cast<LoopOp>(Op));
     else if (isa<ContinueOp>(Op))     return Visit(cast<ContinueOp>(Op));
-    else if (isa<FuncOp>(Op))         return Visit(cast<FuncOp>(Op));
     else if (isa<ReturnOp>(Op))       return Visit(cast<ReturnOp>(Op));
     else if (isa<CallOp>(Op))         return Visit(cast<CallOp>(Op));
     else if (isa<UnwrapOp>(Op))       return Visit(cast<UnwrapOp>(Op));
@@ -529,155 +588,6 @@ class FuncWriter : public NbdlSpecWriter<FuncWriter> {
                       "because that would be absurd", Op);
     else
       return SetError("unhandled operation: {}", Op);
-  }
-
-  void VisitRegion(mlir::Region& R) {
-    if (!R.hasOneBlock())
-      return SetError("expecting a region with a single block",
-                      R.getParentOp());
-    for (mlir::Operation& Op : R.front())
-      Visit(&Op);
-  }
-
-  // Write a FuncOp as a normal function.
-  void Visit(FuncOp Op) {
-    mlir::FunctionType FT = Op.getFunctionType();
-    llvm::StringRef Name = Op.getSymName();
-    Name = DropNamespacePrefix(Name);
-
-    if (FT.getNumResults() > 1)
-      return SetError("multiple return types are not supported in C++", Op);
-
-    mlir::Region& Body = Op.getBody();
-    if (Body.empty())
-      return SetError("empty function body", Op);
-
-    if (IsLLVMWrapper)
-      return WriteLLVMWrapper(Op, Name);
-    VisitNormalFunc(Op, Name);
-  }
-
-  // Write a normal function for a FuncOp
-  // whose types are all mappable to C++.
-  void VisitNormalFunc(FuncOp Op, llvm::StringRef Name) {
-    if (IsDeclaration)
-      return WriteNormalFuncDecl(Op, Name);
-    mlir::FunctionType FT = Op.getFunctionType();
-    mlir::Region& Body = Op.getBody();
-
-    // Write the return type.
-    OS << "inline ";
-    if (FT.getNumResults() == 0) {
-      OS << "void";
-    } else {
-      llvm::SmallString<64> ResultTypename;
-      if (!schir::MappableToCpp::lookup(FT.getResult(0), ResultTypename))
-        return SetError("result type is not mappable to C++", Op);
-      OS << ResultTypename;
-    }
-    OS << ' ' << Name;
-
-    ValueMapScope Scope(ValueMap);
-    // Write parameters.
-    OS << '(';
-    for (mlir::BlockArgument Arg : Body.getArguments()) {
-      llvm::SmallString<64> ArgTypename;
-      if (!schir::MappableToCpp::lookup(Arg.getType(), ArgTypename))
-        return SetError("parameter type is not mappable to C++", Op);
-      if (Arg.getArgNumber() != 0)
-        OS << ", ";
-      OS << ArgTypename << ' ' << SetLocalVarName(Arg, "arg_");
-    }
-    OS << ") {\n";
-    VisitRegion(Body);
-    OS << "}";
-  }
-
-  // Declare a normal function.
-  //  inline R name(T...);
-  void WriteNormalFuncDecl(FuncOp Op, llvm::StringRef Name) {
-    mlir::FunctionType FT = Op.getFunctionType();
-    OS << "inline ";
-    if (FT.getNumResults() == 0) {
-      OS << "void";
-    } else {
-      llvm::SmallString<64> ResultTypename;
-      if (!schir::MappableToCpp::lookup(FT.getResult(0), ResultTypename))
-        return SetError("result type is not mappable to C++", Op);
-      OS << ResultTypename;
-    }
-    OS << ' ' << Name << '(';
-
-    llvm::ListSeparator Sep;
-    for (mlir::Type T : FT.getInputs()) {
-      llvm::SmallString<64> Typename;
-      if (!schir::MappableToCpp::lookup(T, Typename))
-        return SetError("parameter type is not mappable to C++", Op);
-      OS << Sep << Typename;
-    }
-    OS << ");";
-  }
-
-  // Define a function with the C++ types mapped from the MLIR types of
-  // a function lowered to LLVM that calls the LLVM function via
-  // its C adapter. The adapter receives a pointer to the result and
-  // each argument so the C++ objects are passed the same way regardless
-  // of how the LLVM prototype maps to the C ABI.
-  //  extern "C" void nbdl_c_3foo4name(void*, void*, ...);
-  //  [[maybe_unused]] inline R name(T arg_0, ...) {
-  //    R result{};
-  //    nbdl_c_3foo4name(&result, &arg_0, ...);
-  //    return result;
-  //  }
-  void WriteLLVMWrapper(FuncOp Op, llvm::StringRef Name) {
-    mlir::FunctionType FT = Op.getFunctionType();
-    mlir::Region& Body = Op.getBody();
-    std::string AdapterName = getCAdapterName(Op.getSymName());
-
-    // Declare the adapter.
-    OS << "extern \"C\" void " << AdapterName << '(';
-    llvm::interleaveComma(
-        llvm::seq(FT.getNumResults() + FT.getNumInputs()), OS,
-        [&](unsigned) { OS << "void*"; });
-    OS << ");\n";
-
-    // Write the return type.
-    llvm::SmallString<64> ResultTypename;
-    if (FT.getNumResults() == 1 &&
-        !schir::MappableToCpp::lookup(FT.getResult(0), ResultTypename))
-      return SetError("result type is not mappable to C++", Op);
-    OS << "[[maybe_unused]] inline "
-       << (ResultTypename.empty() ? "void" : ResultTypename.str())
-       << ' ' << Name;
-
-    // Write parameters.
-    ValueMapScope Scope(ValueMap);
-    OS << '(';
-    for (mlir::BlockArgument Arg : Body.getArguments()) {
-      llvm::SmallString<64> ArgTypename;
-      if (!schir::MappableToCpp::lookup(Arg.getType(), ArgTypename))
-        return SetError("parameter type is not mappable to C++", Op);
-      if (Arg.getArgNumber() != 0)
-        OS << ", ";
-      OS << ArgTypename << ' ' << SetLocalVarName(Arg, "arg_");
-    }
-    OS << ") {\n";
-
-    // Call the adapter.
-    if (!ResultTypename.empty())
-      OS << ResultTypename << " result{};\n";
-    OS << AdapterName << '(';
-    llvm::ListSeparator Sep;
-    if (!ResultTypename.empty())
-      OS << Sep << "&result";
-    for (mlir::BlockArgument Arg : Body.getArguments()) {
-      OS << Sep << '&';
-      PrintLocalVal(Arg);
-    }
-    OS << ");\n";
-    if (!ResultTypename.empty())
-      OS << "return result;\n";
-    OS << "}";
   }
 
   void Visit(ReturnOp Op) {
@@ -733,70 +643,6 @@ class FuncWriter : public NbdlSpecWriter<FuncWriter> {
     // Write the RHS which might also need to be in a requires clause.
     WriteVisitExpr(Op);
     OS << ";\n";
-  }
-
-  void WriteVisitExpr(VisitOp Op) {
-    //nbdl_spec::WriteExprFn WriteExprFn = [&](mlir::Value V) { WriteExpr(V); };
-    if (Op.getSfinae()) {
-      // Make a sfinae thunk callable wrapper.
-      mlir::Value Fn = Op.getFn();
-      mlir::OperandRange Args = Op.getArgs();
-      // Map the values that are written (ie without store casts.)
-      llvm::SmallVector<mlir::Value, 8> WrapperArgs;
-      if (!Fn.getDefiningOp<nbdl_spec::MemberNameOp>())
-        WrapperArgs.push_back(StripStoreCasts(Fn));
-      for (mlir::Value Arg : Args)
-        WrapperArgs.push_back(StripStoreCasts(Arg));
-      // Remove constant values that are written directly.
-      llvm::erase_if(WrapperArgs, IsConstantLike);
-      bool IsMemberCall = Fn.getDefiningOp<nbdl_spec::MemberNameOp>();
-
-      { // Begin scope for lambda param vars.
-        ValueMapScope Scope(ValueMap);
-        OS << "::nbdl::detail::sfinae{[](";
-        llvm::interleave(WrapperArgs, OS,
-            [&](mlir::Value V) {
-              OS << "auto&& " << SetLocalVarName(V, "thunk_arg_");
-            }, ", ");
-        OS << ") -> decltype(auto)\n requires(requires { ";
-        WriteVisitExprBare(Op); // Inside requires clause
-        OS << "; })\n"; // End requires clause.
-
-        OS << "{ return ";
-        WriteVisitExprBare(Op);  // Evaluated expression
-        OS << "; }}";
-      } // End lambda args scope.
-
-      // Call args
-      OS << '(';
-      llvm::interleave(WrapperArgs, OS,
-          [&](mlir::Value V) {
-            WriteExpr(V);
-          }, ", ");
-      OS << ')';
-    } else {
-      WriteVisitExprBare(Op);
-    }
-  }
-
-  void WriteVisitExprBare(VisitOp Op) {
-    mlir::Value Fn = Op.getFn();
-    unsigned NumArgs = Op.getArgs().size();
-    unsigned FirstArg = 0;
-    if (auto MemberNameOp = Fn.getDefiningOp<nbdl_spec::MemberNameOp>()) {
-      assert(NumArgs > 0 && "member call should have at least one argument");
-      WriteVisitArg(Op, 0);
-      OS << '.' << MemberNameOp.getName();
-      FirstArg = 1;
-    } else {
-      WriteExpr(Op.getFn());
-    }
-    OS << '(';
-    llvm::interleave(llvm::seq(FirstArg, NumArgs), OS,
-          [&](unsigned Index) {
-            WriteVisitArg(Op, Index);
-          }, ", ");
-    OS << ")";
   }
 
   // Write an assign from a temporary of the forwarded source.
@@ -1063,12 +909,163 @@ class FuncWriter : public NbdlSpecWriter<FuncWriter> {
   void Visit(FuncNameOp) {
     // Like MemberNameOp, FuncNameOp is printed at the call site.
   }
-
 };
 
-class ContextWriter : public NbdlSpecWriter<ContextWriter> {
+class FuncWriter : public NbdlSpecWriter {
 public:
-  using NbdlSpecWriter<ContextWriter>::NbdlSpecWriter;
+  using NbdlSpecWriter::NbdlSpecWriter;
+
+  // Write C++ forward declarations.
+  bool IsDeclaration = false;
+  // Write a function that calls a function lowered to LLVM via its C adapter.
+  bool IsLLVMWrapper = false;
+
+  // Write a FuncOp as a normal function.
+  void VisitFunc(FuncOp Op) {
+    mlir::FunctionType FT = Op.getFunctionType();
+    llvm::StringRef Name = Op.getSymName();
+    Name = DropNamespacePrefix(Name);
+
+    if (FT.getNumResults() > 1)
+      return SetError("multiple return types are not supported in C++", Op);
+
+    mlir::Region& Body = Op.getBody();
+    if (Body.empty())
+      return SetError("empty function body", Op);
+
+    if (IsLLVMWrapper)
+      return WriteLLVMWrapper(Op, Name);
+    VisitNormalFunc(Op, Name);
+  }
+
+private:
+  // Write a normal function for a FuncOp
+  // whose types are all mappable to C++.
+  void VisitNormalFunc(FuncOp Op, llvm::StringRef Name) {
+    if (IsDeclaration)
+      return WriteNormalFuncDecl(Op, Name);
+    mlir::FunctionType FT = Op.getFunctionType();
+    mlir::Region& Body = Op.getBody();
+
+    // Write the return type.
+    OS << "inline ";
+    if (FT.getNumResults() == 0) {
+      OS << "void";
+    } else {
+      llvm::SmallString<64> ResultTypename;
+      if (!schir::MappableToCpp::lookup(FT.getResult(0), ResultTypename))
+        return SetError("result type is not mappable to C++", Op);
+      OS << ResultTypename;
+    }
+    OS << ' ' << Name;
+
+    ValueMapScope Scope(ValueMap);
+    // Write parameters.
+    OS << '(';
+    for (mlir::BlockArgument Arg : Body.getArguments()) {
+      llvm::SmallString<64> ArgTypename;
+      if (!schir::MappableToCpp::lookup(Arg.getType(), ArgTypename))
+        return SetError("parameter type is not mappable to C++", Op);
+      if (Arg.getArgNumber() != 0)
+        OS << ", ";
+      OS << ArgTypename << ' ' << SetLocalVarName(Arg, "arg_");
+    }
+    OS << ") {\n";
+    VisitRegion(Body);
+    OS << "}";
+  }
+
+  // Declare a normal function.
+  //  inline R name(T...);
+  void WriteNormalFuncDecl(FuncOp Op, llvm::StringRef Name) {
+    mlir::FunctionType FT = Op.getFunctionType();
+    OS << "inline ";
+    if (FT.getNumResults() == 0) {
+      OS << "void";
+    } else {
+      llvm::SmallString<64> ResultTypename;
+      if (!schir::MappableToCpp::lookup(FT.getResult(0), ResultTypename))
+        return SetError("result type is not mappable to C++", Op);
+      OS << ResultTypename;
+    }
+    OS << ' ' << Name << '(';
+
+    llvm::ListSeparator Sep;
+    for (mlir::Type T : FT.getInputs()) {
+      llvm::SmallString<64> Typename;
+      if (!schir::MappableToCpp::lookup(T, Typename))
+        return SetError("parameter type is not mappable to C++", Op);
+      OS << Sep << Typename;
+    }
+    OS << ");";
+  }
+
+  // Define a function with the C++ types mapped from the MLIR types of
+  // a function lowered to LLVM that calls the LLVM function via
+  // its C adapter. The adapter receives a pointer to the result and
+  // each argument so the C++ objects are passed the same way regardless
+  // of how the LLVM prototype maps to the C ABI.
+  //  extern "C" void nbdl_c_3foo4name(void*, void*, ...);
+  //  [[maybe_unused]] inline R name(T arg_0, ...) {
+  //    R result{};
+  //    nbdl_c_3foo4name(&result, &arg_0, ...);
+  //    return result;
+  //  }
+  void WriteLLVMWrapper(FuncOp Op, llvm::StringRef Name) {
+    mlir::FunctionType FT = Op.getFunctionType();
+    mlir::Region& Body = Op.getBody();
+    std::string AdapterName = getCAdapterName(Op.getSymName());
+
+    // Declare the adapter.
+    OS << "extern \"C\" void " << AdapterName << '(';
+    llvm::interleaveComma(
+        llvm::seq(FT.getNumResults() + FT.getNumInputs()), OS,
+        [&](unsigned) { OS << "void*"; });
+    OS << ");\n";
+
+    // Write the return type.
+    llvm::SmallString<64> ResultTypename;
+    if (FT.getNumResults() == 1 &&
+        !schir::MappableToCpp::lookup(FT.getResult(0), ResultTypename))
+      return SetError("result type is not mappable to C++", Op);
+    OS << "[[maybe_unused]] inline "
+       << (ResultTypename.empty() ? "void" : ResultTypename.str())
+       << ' ' << Name;
+
+    // Write parameters.
+    ValueMapScope Scope(ValueMap);
+    OS << '(';
+    for (mlir::BlockArgument Arg : Body.getArguments()) {
+      llvm::SmallString<64> ArgTypename;
+      if (!schir::MappableToCpp::lookup(Arg.getType(), ArgTypename))
+        return SetError("parameter type is not mappable to C++", Op);
+      if (Arg.getArgNumber() != 0)
+        OS << ", ";
+      OS << ArgTypename << ' ' << SetLocalVarName(Arg, "arg_");
+    }
+    OS << ") {\n";
+
+    // Call the adapter.
+    if (!ResultTypename.empty())
+      OS << ResultTypename << " result{};\n";
+    OS << AdapterName << '(';
+    llvm::ListSeparator Sep;
+    if (!ResultTypename.empty())
+      OS << Sep << "&result";
+    for (mlir::BlockArgument Arg : Body.getArguments()) {
+      OS << Sep << '&';
+      PrintLocalVal(Arg);
+    }
+    OS << ");\n";
+    if (!ResultTypename.empty())
+      OS << "return result;\n";
+    OS << "}";
+  }
+};
+
+class ContextWriter : public NbdlSpecWriter {
+public:
+  using NbdlSpecWriter::NbdlSpecWriter;
 
   void VisitContext(ContextOp Op) {
     SetLoc(Op.getLoc());
@@ -1087,9 +1084,9 @@ public:
   }
 };
 
-class DefineStructWriter : public NbdlSpecWriter<DefineStructWriter> {
+class DefineStructWriter : public NbdlSpecWriter {
 public:
-  using NbdlSpecWriter<DefineStructWriter>::NbdlSpecWriter;
+  using NbdlSpecWriter::NbdlSpecWriter;
 
   // Define a complete struct or alias or forward declare an incomplete one
   // marking it with ForwardDeclaredAttrName.
@@ -1114,6 +1111,7 @@ public:
     VisitDefineStruct(cast<DefineStructOp>(Op.getOperation()));
   }
 
+private:
   void VisitDefineStruct(DefineStructOp Op) {
     // Skip externally defined structs.
     if (Op.isExternal())
@@ -1252,7 +1250,7 @@ translate_cpp(schir::LexerWriterFnRef LexerWriter, mlir::Operation* Op,
     Writer.CheckLowerableStructs(Op,
         /*CheckBody=*/Mode == TranslateMode::Definition);
     if (!Writer.CheckError())
-      Writer.Visit(Op);
+      Writer.VisitFunc(FuncOp);
     Writer.Commit();
     return std::make_tuple(std::move(Writer.ErrMsg),
                            Writer.ErrLoc, Writer.Irritant);
@@ -1290,7 +1288,7 @@ writeVisitExpr(nbdl_spec::VisitOp Op, llvm::raw_ostream& OS) {
     OS << Buffer;
   };
 
-  FuncWriter Writer(LexerWriter);
+  NbdlSpecWriter Writer(LexerWriter);
 
   // Populate the input args with declvals.
   auto Scope = Writer.MakeValueMapScope();
