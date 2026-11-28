@@ -1325,6 +1325,31 @@ llvm::LogicalResult checkStructGets(mlir::Operation* Root) {
   return llvm::failure(HasError);
 }
 
+// Attach a note to Diag at the first visit in Root with an unresolved
+// result and an argument whose type contains a forward-declared struct.
+void attachIncompleteVisitArgNote(mlir::InFlightDiagnostic& Diag,
+                                  mlir::Operation* Root) {
+  Root->walk([&](nbdl_spec::VisitOp Visit) {
+    if (!schir_common::isPlaceholder(Visit.getType()))
+      return mlir::WalkResult::advance();
+    for (mlir::Value Arg : Visit.getArgs()) {
+      nbdl_spec::StructType Incomplete;
+      Arg.getType().walk([&](nbdl_spec::StructType StructT) {
+        nbdl_spec::StructLike Def = nbdl_spec::lookupStructLike(Visit, StructT);
+        if (!Incomplete && Def && Def.isForwardDeclared())
+          Incomplete = StructT;
+      });
+      if (Incomplete) {
+        Diag.attachNote(Visit.getLoc())
+          << "visit argument has incomplete type: "
+          << Incomplete.getName().getValue();
+        return mlir::WalkResult::interrupt();
+      }
+    }
+    return mlir::WalkResult::advance();
+  });
+}
+
 // Infer the result of getting a member from a store.
 // Any other key (or no key) uses `nbdl::get` as in the C++ translation.
 struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
@@ -2379,8 +2404,26 @@ llvm::LogicalResult runInferencePasses(mlir::Operation* Op,
     if (llvm::none_of(FuncOp.getResultTypes(), [](mlir::Type T) {
           return schir_common::isPlaceholder(T); }))
       return;
-    FuncOp.emitError("unable to infer result type of function: ")
-      << FuncOp.getSymName();
+    mlir::InFlightDiagnostic Diag =
+      FuncOp.emitError("unable to infer result type of function: ")
+        << FuncOp.getSymName();
+    attachIncompleteVisitArgNote(Diag, FuncOp);
+    HasError = true;
+  });
+
+  // It is an error if any struct or alias is incomplete.
+  Op->walk([&](StructLike Def) {
+    if (Def.isComplete())
+      return;
+    llvm::StringRef Name = mlir::SymbolTable::getSymbolName(Def).getValue();
+    std::string Msg;
+    if (auto StructDef = dyn_cast<DefineStructOp>(Def.getOperation()))
+      Msg = ("struct " + Name + " has a member whose type is not inferred: " +
+             *StructDef.findIncompleteMember()).str();
+    else
+      Msg = ("alias " + Name + " has a type that is not inferred").str();
+    mlir::InFlightDiagnostic Diag = Def->emitError(Msg);
+    attachIncompleteVisitArgNote(Diag, Def);
     HasError = true;
   });
   if (HasError)

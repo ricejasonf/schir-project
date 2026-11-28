@@ -1116,10 +1116,6 @@ private:
     // Skip externally defined structs.
     if (Op.isExternal())
       return;
-    if (std::optional<llvm::StringRef> Member = Op.findIncompleteMember())
-      return SetError(("struct " + Op.getSymName() +
-                       " has a member whose type is not inferred: " +
-                       *Member).str(), Op);
 
     SetLoc(Op.getLoc());
     ValueMapScope Scope(ValueMap);
@@ -1136,9 +1132,6 @@ private:
   }
 
   void VisitDefineAlias(DefineAliasOp Op) {
-    if (!Op.isComplete())
-      return SetError(("alias " + Op.getSymName() +
-                       " has a type that is not inferred").str(), Op);
     SetLoc(Op.getLoc());
     llvm::SmallString<64> Typename;
     if (!schir::MappableToCpp::lookup(Op.getAliasedType(), Typename))

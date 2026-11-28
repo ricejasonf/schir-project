@@ -18,11 +18,13 @@ int take(T const& X) {
   return X.v;
 }
 
-// Leave a C++ visit with a forward-declared struct argument unresolved.
+// Leave a C++ visit with a forward-declared struct argument unresolved
+// and name the struct in the error.
 
 #ifdef TEST_FUNC_RESULT
 // expected-error@* {{nbdl inference passes failed}}
-// expected-note@+9 {{unable to infer result type of function: ::foo::user}}
+// expected-note@+10 {{unable to infer result type of function: ::foo::user}}
+// expected-note@+10 {{visit argument has incomplete type: ::foo::holder_s}}
 #pragma schir_scheme
 {
 (import (nbdl spec))
@@ -38,7 +40,9 @@ int take(T const& X) {
 #endif
 
 #ifdef TEST_MEMBER
-// expected-error@+9 {{struct ::foo::user has a member whose type is not inferred: n}}
+// expected-error@* {{nbdl inference passes failed}}
+// expected-note@+10 {{struct ::foo::user has a member whose type is not inferred: n}}
+// expected-note@+10 {{visit argument has incomplete type: ::foo::holder_s}}
 #pragma schir_scheme
 {
 (import (nbdl spec))
