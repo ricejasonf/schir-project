@@ -1181,12 +1181,18 @@ private:
     OS << '(';
     llvm::interleaveComma(Op.getBody().getArguments(), OS,
         [&](mlir::BlockArgument const& Arg) {
-          OS << "auto&& ";
+          if (schir_common::isPlaceholder(Arg.getType()))
+            OS << "auto&&";
+          else
+            WriteCppTypename(Op, Arg.getType());
+          OS << ' ';
           PrintLocalVal(Arg);
         });
     OS << ")";
-    // Do not let a single parameter hide the copy and move constructors.
-    if (Op.getBody().getNumArguments() == 1) {
+    // Do not let a single untyped parameter hide the copy and move
+    // constructors.
+    if (Op.getBody().getNumArguments() == 1 &&
+        schir_common::isPlaceholder(Op.getBody().getArgument(0).getType())) {
       OS << " requires (!";
       PrintSameAsConstraint(Op.getBody().getArgument(0), Name);
       OS << ")";

@@ -714,8 +714,8 @@
         (else (error "expecting a symbol or string as a name: {}" Name))))
 
     ;; Create a nbdl.define_struct as a top level operation whose body
-    ;; calls BodyProc with the init params.
-    (define (%define-struct-op Loc Name InitParamCount CppVisible BodyProc)
+    ;; calls BodyProc with init params of the types ParamTypes.
+    (define (%define-struct-op Loc Name ParamTypes CppVisible BodyProc)
       (top-level-op
         Loc
         Name
@@ -728,7 +728,7 @@
           ; TODO Give create-op* more explicit inputs perhaps with records.
           (define Regions
             (list
-              (list (make-list InitParamCount !nbdl.unknown)
+              (list ParamTypes
                     (lambda Params
                       (apply BodyProc Params)))))
           (create-op*
@@ -764,15 +764,21 @@
                       (lambda (V) (build-cont KeyLoc V)))))))))
 
     ;; Define a struct named Name and return its named-struct.
+    ;; Take InitParams as a count of untyped init params or a list of
+    ;; their types, lifting string-likes to C++ types.
     ;; Call MembersProc with the init params to get a list of members
     ;; (Key Value) or (Key Value KeyLoc) where each Key is a member name.
-    (define (make-struct Loc Name InitParamCount MembersProc)
+    (define (make-struct Loc Name InitParams MembersProc)
       (define Sym (%name->symbol Name))
+      (define ParamTypes
+        (if (exact-integer? InitParams)
+          (make-list InitParams !nbdl.unknown)
+          (map (lambda (T) (%cpp-or-type T Loc)) InitParams)))
       (define DefineStructOp
         (%define-struct-op
           Loc
           Sym
-          InitParamCount
+          ParamTypes
           (%export-cpp-name? Sym)
           (lambda Params
             (for-each
@@ -785,8 +791,22 @@
       (make-named-struct (top-level-name Sym) DefineStructOp))
 
     ;; Define a struct where each key is a member name.
+    ;; Give either every formal a type as (Formal : Type) or none.
     (define-syntax define-struct
-      (syntax-rules (member: init-args:)
+      (syntax-rules (: member: init-args:)
+        ((define-struct Name ((Formals : Types) ...)
+           (member: KeyN TypenameN (init-args: InitArgsNN ...)) ...)
+         (define Name
+           (make-struct
+             (syntax-source-loc Name)
+             'Name
+             (list (%cpp-or-type Types (syntax-source-loc Types)) ...)
+             (lambda (Formals ...)
+               (list
+                 (list KeyN
+                       (construct TypenameN InitArgsNN ...)
+                       (syntax-source-loc KeyN))
+                 ...)))))
         ((define-struct Name (Formals ...)
            (member: KeyN TypenameN (init-args: InitArgsNN ...)) ...)
          (define Name

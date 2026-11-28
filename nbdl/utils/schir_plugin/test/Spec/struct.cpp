@@ -45,6 +45,7 @@ inline int twice(int X) {
             marker
             marked_int
             doubled_int
+            typed_int
             make_int
             make_point_y)
 
@@ -64,6 +65,14 @@ inline int twice(int X) {
 (define-struct doubled_int (X)
   (member: '.x 'int (init-args: X))
   (member: '.twice 'int (init-args: (visit 'foo::twice X))))
+
+; // Infer a member type from a typed init param.
+; // CHECK-LABEL: sym_name = "::foo::typed_int"
+; // CHECK-NEXT: ^bb0(%arg0: !nbdl.cpp<"int">)
+; // CHECK: "nbdl.construct"(%arg0)
+; // CHECK-SAME: (!nbdl.cpp<"int">) -> !nbdl.cpp<"int">
+(define-struct typed_int ((X : 'int))
+  (member: '.x !auto (init-args: X)))
 
 ; // Construct an object.
 ; // CHECK-LABEL: func.func @"::foo::make_int"
@@ -118,6 +127,21 @@ inline int twice(int X) {
   (match (get (lift-store (construct segment_s A B)) '.b '.y)
     (else => (lambda (Y) (return Y)))))
 
+; // Infer a member type from a typed init param without C++.
+; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "typed_i32_s"}>
+; // CHECK-NEXT: ^bb0(%arg0: i32)
+; // CHECK: "nbdl.construct"(%arg0)
+; // CHECK-SAME: (i32) -> i32
+(define-struct typed_i32_s ((X : i32))
+  (member: '.x !auto (init-args: X)))
+
+; // CHECK-LABEL: func.func @typed_i32_x
+; // CHECK: "nbdl.get"
+; // CHECK-SAME: -> !nbdl.store<i32>
+(define-fn typed_i32_x ((X : i32)) -> (i32)
+  (match (get (lift-store (construct typed_i32_s X)) '.x)
+    (else => (lambda (Y) (return Y)))))
+
 ; // Lower a struct with a tag member.
 (define-struct marker_s ())
 (define-struct marked_i32_s (X)
@@ -159,6 +183,11 @@ int main() {
   auto D = foo::doubled_int(3);
   SCHIR_ASSERT(D.x == 3);
   SCHIR_ASSERT(D.twice == 6);
+
+  auto T = foo::typed_int(8);
+  static_assert(std::is_same_v<decltype(T.x), int>);
+  static_assert(!std::is_constructible_v<foo::typed_int, std::string>);
+  SCHIR_ASSERT(T.x == 8);
 
   SCHIR_ASSERT(foo::make_int() == 5);
 
