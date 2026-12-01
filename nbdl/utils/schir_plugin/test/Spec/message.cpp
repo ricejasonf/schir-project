@@ -87,7 +87,7 @@ namespace foo {
       (select_room => (lambda (M)
         (assign! (get Ctx '.selected) (get M '.room_id))))
       (rename_room => (lambda (M)
-        ; // Compose the message onto a reference to the context.
+        ; // Compose the message onto the context.
         (visit
           (lambda (Root)
             (match (get Root '.rooms
@@ -95,8 +95,7 @@ namespace foo {
               ('std::string => (lambda (Name)
                 (assign! Name (get Root foo::message_key '.payload))))
               (else => noop)))
-          (store-compose foo::message_key M
-                         (lift-store (visit 'std::ref (mut! Ctx)))))))
+          (store-compose foo::message_key M Ctx))))
       (set_topic => (lambda (M)
         (assign! (get Ctx '.topic) (get M '.payload))))
       (else => noop)))

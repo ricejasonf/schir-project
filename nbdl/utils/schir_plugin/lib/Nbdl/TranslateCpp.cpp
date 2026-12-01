@@ -691,10 +691,20 @@ private:
       WriteExpr(Op.getKey());
       OS << ",";
     }
-    WriteExpr(Op.getLhs());
+    WriteRefExpr(Op.getLhs());
     OS << ",";
-    WriteExpr(Op.getRhs());
+    WriteRefExpr(Op.getRhs());
     OS << ");\n";
+  }
+
+  // Write a local value wrapped in std::ref and any other value as is.
+  void WriteRefExpr(mlir::Value V) {
+    if (isa_and_nonnull<LiteralOp, ConstexprOp, FuncNameOp, TagOp>(
+          StripStoreCasts(V).getDefiningOp()))
+      return WriteExpr(V);
+    OS << "::std::ref(";
+    WriteExpr(V);
+    OS << ")";
   }
 
   void Visit(ConstructOp Op) {
