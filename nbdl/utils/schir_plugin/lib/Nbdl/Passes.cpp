@@ -2369,6 +2369,54 @@ llvm::LogicalResult runFlattenPass(mlir::Operation* Op,
   return PM.run(Op);
 }
 
+// Return the store_compose that V is a cast of or null.
+nbdl_spec::StoreComposeOp getStoreCompose(mlir::Value V) {
+  while (isa_and_nonnull<nbdl_spec::LiftStoreOp, nbdl_spec::UnwrapOp,
+                         nbdl_spec::ConstOp>(V.getDefiningOp()))
+    V = V.getDefiningOp()->getOperand(0);
+  return V.getDefiningOp<nbdl_spec::StoreComposeOp>();
+}
+
+// Return the struct_name that V is a lift of or null.
+nbdl_spec::StructNameOp getStructNameOp(mlir::Value V) {
+  V = nbdl_spec::lookThroughLoopArgs(V);
+  if (auto Op = V.getDefiningOp<nbdl_spec::LiftStoreOp>())
+    V = nbdl_spec::lookThroughLoopArgs(Op.getValue());
+  return V.getDefiningOp<nbdl_spec::StructNameOp>();
+}
+
+// Report each store_compose result that is returned or stored.
+llvm::LogicalResult checkStoreComposeEscapes(mlir::Operation* Root) {
+  bool HasError = false;
+  // Report copies of a match-fn body once.
+  llvm::DenseSet<std::pair<mlir::Location, mlir::Location>> Reported;
+  auto Check = [&](mlir::Operation* Op, mlir::ValueRange Operands) {
+    for (mlir::Value V : Operands) {
+      nbdl_spec::StoreComposeOp Compose = getStoreCompose(V);
+      if (!Compose)
+        continue;
+      HasError = true;
+      if (!Reported.insert({Op->getLoc(), Compose.getLoc()}).second)
+        continue;
+      Op->emitError("store-compose result cannot be returned or stored")
+        .attachNote(Compose.getLoc()) << "the store-compose is here";
+    }
+  };
+  Root->walk([&](mlir::Operation* Op) {
+    if (isa<nbdl_spec::ReturnOp, nbdl_spec::ContOp,
+            nbdl_spec::ConstructOp>(Op))
+      Check(Op, Op->getOperands());
+    else if (auto Assign = dyn_cast<nbdl_spec::AssignOp>(Op))
+      Check(Op, Assign.getSrc());
+    else if (auto Visit = dyn_cast<nbdl_spec::VisitOp>(Op)) {
+      mlir::Value Fn = Visit.getFn();
+      if (nbdl_spec::getReturnClosure(Fn) || getStructNameOp(Fn))
+        Check(Op, Visit.getArgs());
+    }
+  });
+  return llvm::failure(HasError);
+}
+
 llvm::LogicalResult runInferencePasses(mlir::Operation* Op,
                             schir::SchirClangImpl* SchirClangImpl,
                             llvm::ArrayRef<std::string> Pipelines) {
@@ -2394,6 +2442,8 @@ llvm::LogicalResult runInferencePasses(mlir::Operation* Op,
       << ParseError;
 
   if (llvm::failed(PM.run(Op)))
+    return llvm::failure();
+  if (llvm::failed(checkStoreComposeEscapes(Op)))
     return llvm::failure();
   if (llvm::failed(checkStructGets(Op)))
     return llvm::failure();
