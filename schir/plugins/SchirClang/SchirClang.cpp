@@ -650,7 +650,8 @@ std::string SchirClang::ExprType(schir::SourceLocation Loc,
 }
 
 std::string SchirClang::ParseType(schir::SourceLocation Loc,
-                                  llvm::StringRef TypeStr) {
+                                  llvm::StringRef TypeStr,
+                                  bool StripCVRef) {
   auto& [Parser, SchirScheme, LexerSpellings,
          _, _, _] = getImpl();
   clang::TypeResult TypeResult = ParseTypeName(Parser, SchirScheme,
@@ -667,7 +668,7 @@ std::string SchirClang::ParseType(schir::SourceLocation Loc,
     return {};
   }
 
-  return schir_clang::TypeToString(QT);
+  return schir_clang::TypeToString(QT, StripCVRef);
 }
 
 void SchirClang::WriteLexer(schir::SourceLocation Loc, llvm::StringRef Str) {

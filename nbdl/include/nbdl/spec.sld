@@ -44,6 +44,8 @@
       (load-builtin "nbdl_spec_type_to_cpp_type"))
     (define nbdl_spec_cpp_alias_type
       (load-builtin "nbdl_spec_cpp_alias_type"))
+    (define nbdl_spec_qual_cpp_alias_type
+      (load-builtin "nbdl_spec_qual_cpp_alias_type"))
     (define nbdl_spec_struct_type
       (load-builtin "nbdl_spec_struct_type"))
     (define nbdl_spec_struct_member_types
@@ -63,11 +65,11 @@
     (define member-name?
       (load-builtin "nbdl_spec_is_member_name"))
 
-    ;; Create a !nbdl.cpp_alias type with a C++ typename as written.
-    ;; The flatten pass replaces it with a !nbdl.cpp type
-    ;; with the canonical typename.
+    ;; Create a !nbdl.qual_cpp_alias type with a C++ typename to
+    ;; be canonicalized as !nbdl.qual_cpp keeping cvref qualifiers.
+    ;; Use this for `define-fn` parameters.
     (define (!cpp Typename)
-      (nbdl_spec_cpp_alias_type Typename))
+      (nbdl_spec_qual_cpp_alias_type Typename))
 
     ;; Lift a string-like or named-struct to its type
     ;; or return the mlir type as is.
@@ -76,7 +78,7 @@
       (define Loc (if (pair? MaybeLoc) (car MaybeLoc) #f))
       (define Message "expecting a type: {}")
       (cond
-        ((or (string? T) (symbol? T)) (!cpp T))
+        ((or (string? T) (symbol? T)) (nbdl_spec_cpp_alias_type T))
         ((named-struct? T) (named-struct->type T Loc))
         ((type? T) T)
         (Loc (error-with-loc Loc Message T))
@@ -86,13 +88,12 @@
     ;; or of an mlir type.
     (define (tag Value)
       (nbdl_spec_tag_type
-        (if (or (symbol? Value) (string? Value))
-          (!cpp (string-append "std::remove_cvref_t<decltype("
-                               (if (symbol? Value)
-                                 (symbol->string Value)
-                                 Value)
-                               ")>"))
-          Value)))
+        (%cpp-or-type
+          (cond
+            ((symbol? Value)
+             (string-append "decltype(" (symbol->string Value) ")"))
+            ((string? Value) (string-append "decltype(" Value ")"))
+            (else Value)))))
 
     ;; Create a !nbdl.store type where string-likes are lifted to C++ types.
     (define (!nbdl.store . Alts)
@@ -515,7 +516,7 @@
           (build-literal Loc (attr (number->string Arg) f32) f32))
         ((string? Arg)
           (build-literal Loc (string-attr Arg)
-                         (!cpp 'std::string_view)))
+                         (nbdl_spec_cpp_alias_type 'std::string_view)))
         ((tag-type? Arg)
           (build-tag Loc Arg))
         (else Arg)))
@@ -1703,18 +1704,21 @@
           (lambda (SymName)
             (define (Lift T) (%cpp-or-type T Loc))
             (define ArgTs (map Lift ArgTypes))
-            (create-op*
-              "func.func"
-              Loc
+            (define Regions (list (list ArgTs BodyProc)))
+            (define Attrs
               (list (list "sym_name" (string-attr SymName))
                     (list "function_type"
                           (type-attr
                             (%function-type
                               (list->vector ArgTs)
-                              (list->vector (map Lift ResultTypes))))))
+                              (list->vector (map Lift ResultTypes)))))))
+            (create-op*
+              "func.func"
+              Loc
+              Attrs
               '()
               '()
-              (list (list ArgTs BodyProc))))))
+              Regions))))
       ;; Process exports if any.
       (when (or (memq Sym export-c-names)
                 (memq Sym export-c-internal-names)
@@ -1724,19 +1728,16 @@
 
     (define (build-lift-store Loc Arg)
       (define Value (maybe-build-expr Loc Arg))
-      (define ResultT
-        (cond
-          ((not (value? Value))
-           (error-with-loc Loc "expecting mlir value to lift: {}" Value))
-          ((store-value? Value)
-           (error-with-loc Loc "value is already a store"))
-          (else (!nbdl.store (get-type Value)))))
+      (cond
+        ((not (value? Value))
+         (error-with-loc Loc "expecting mlir value to lift: {}" Value))
+        ((store-value? Value)
+         (error-with-loc Loc "value is already a store")))
       (result
         (create-op "nbdl.lift_store"
                    (loc: Loc)
                    (operands: Value)
-                   (attributes:)
-                   (result-types: ResultT))))
+                   (attributes:))))
 
     ;; An expr (e.g. visit) is lifted when it is resolved.
     (define (lift-store-aux Loc Arg)

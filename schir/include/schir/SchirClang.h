@@ -23,6 +23,10 @@ public:
 
   SchirClang() = default;
   SchirClang(SchirClangImpl* Impl) : Impl(Impl) { }
+
+  // Prevent squelching errors with accidental copies.
+  SchirClang(SchirClang const&) = delete;
+
   SchirClangImpl& getImpl() const { return *Impl; }
 
   explicit operator bool() const { return Impl; }
@@ -40,7 +44,10 @@ public:
   // Returns false and sets an error if the result is not a boolean.
   bool ExprEvalBool(schir::SourceLocation Loc, llvm::StringRef Expr);
   std::string ExprType(schir::SourceLocation Loc, llvm::StringRef Expr);
-  std::string ParseType(schir::SourceLocation Loc, llvm::StringRef TypeStr);
+  // Return the canonical spelling of TypeStr with cvref qualifiers
+  // stripped unless StripCVRef is false.
+  std::string ParseType(schir::SourceLocation Loc, llvm::StringRef TypeStr,
+                        bool StripCVRef = true);
   void WriteLexer(schir::SourceLocation Loc, llvm::StringRef Str);
 };
 

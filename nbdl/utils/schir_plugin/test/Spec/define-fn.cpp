@@ -82,7 +82,9 @@ struct int_sum_sink {
 ; // CHECK-NEXT: [[SUM:%[0-9]+]] = "nbdl.visit"([[PLUS]], %arg0, %arg1)
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 ; // CHECK-NEXT: "nbdl.return"([[SUM]])
-(define-fn add_ints ((A : (!cpp 'int)) (B : (!cpp 'int))) -> ((!cpp 'int))
+; // TODO Make param types explicit using `!cpp` once we have proper
+; //      casting on visit args.
+(define-fn add_ints ((A : 'int) (B : 'int)) -> ('int)
   (return (visit '|std::plus<int>{}| A B)))
 
 ; // Visit a member of a parameter with a concrete C++ type.

@@ -14,6 +14,7 @@
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
 #include "nbdl_spec/NbdlDialect.cpp.inc"
+#include "nbdl_spec/NbdlTypeInterfaces.cpp.inc"
 #include "nbdl_spec/NbdlInterfaces.cpp.inc"
 
 #define GET_TYPEDEF_CLASSES
@@ -468,6 +469,9 @@ static llvm::LogicalResult verifyFlatAlt(
   if (nbdl_spec::isRawVariantCppType(T))
     return EmitError() << Owner
       << " cannot have a ::nbdl::raw_variant as an alternative: " << T;
+  if (llvm::isa<nbdl_spec::QualCppAliasType, nbdl_spec::QualCppType>(T))
+    return EmitError() << Owner
+      << " cannot have a qualified C++ type as an alternative: " << T;
   return llvm::success();
 }
 
@@ -505,8 +509,17 @@ llvm::LogicalResult nbdl_spec::VariantType::verify(
   return llvm::success();
 }
 
+mlir::Type nbdl_spec::CppType::getCppType() const {
+  return *this;
+}
+
 nbdl_spec::StoreType nbdl_spec::getLiftedStoreType(mlir::Type T) {
   mlir::MLIRContext* Ctx = T.getContext();
+  // Lift a qualified C++ type as its unqualified type.
+  if (auto QT = llvm::dyn_cast<QualCppType>(T))
+    T = QT.getCppType();
+  else if (auto QAT = llvm::dyn_cast<QualCppAliasType>(T))
+    T = CppAliasType::get(Ctx, QAT.getCppTypename());
   if (isRawVariantCppType(T))
     return StoreType::get(Ctx);
   llvm::SmallVector<mlir::TypeAttr, 4> Alts;
@@ -519,20 +532,34 @@ nbdl_spec::StoreType nbdl_spec::getLiftedStoreType(mlir::Type T) {
 }
 
 llvm::LogicalResult nbdl_spec::LiftStoreOp::verify() {
-  mlir::Type ValueT = getValue().getType();
-  if (llvm::isa<nbdl_spec::StoreType>(ValueT))
+  if (llvm::isa<nbdl_spec::StoreType>(getValue().getType()))
     return emitOpError("cannot lift a value that is already a store");
-  // Accept any store as the lift of a ::nbdl::raw_variant.
-  if (isRawVariantCppType(ValueT))
-    return llvm::success();
-  // A placeholder value lifts to an unresolved store.
-  auto ExpectedT = schir_common::isPlaceholder(ValueT)
-    ? nbdl_spec::StoreType::get(getContext())
-    : getLiftedStoreType(ValueT);
-  if (getResult().getType() != ExpectedT)
-    return emitOpError("result type (") << getResult().getType()
-      << ") should be " << ExpectedT;
   return llvm::success();
+}
+
+llvm::LogicalResult nbdl_spec::LiftStoreOp::inferReturnTypes(
+    mlir::MLIRContext* Ctx, std::optional<mlir::Location>,
+    mlir::ValueRange Operands, mlir::DictionaryAttr, mlir::PropertyRef,
+    mlir::RegionRange, llvm::SmallVectorImpl<mlir::Type>& Results) {
+  if (Operands.size() != 1)
+    return llvm::failure();
+  mlir::Type ValueT = Operands.front().getType();
+  // Lift a placeholder value to an unresolved store.
+  Results.push_back(schir_common::isPlaceholder(ValueT)
+                      ? StoreType::get(Ctx)
+                      : mlir::Type(getLiftedStoreType(ValueT)));
+  return llvm::success();
+}
+
+bool nbdl_spec::LiftStoreOp::isCompatibleReturnTypes(mlir::TypeRange Inferred,
+                                                     mlir::TypeRange Actual) {
+  if (Inferred.size() != 1 || Actual.size() != 1)
+    return false;
+  // Accept any store in place of an unresolved store.
+  auto InferredT = llvm::dyn_cast<StoreType>(Inferred.front());
+  if (InferredT && InferredT.getAlts().empty())
+    return llvm::isa<StoreType>(Actual.front());
+  return Inferred.front() == Actual.front();
 }
 
 // Return true if T is not yet inferred (ie a placeholder or

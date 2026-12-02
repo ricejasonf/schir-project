@@ -46,11 +46,9 @@ struct NbdlMappableToCpp : schir::MappableToCpp {
   bool getCppTypename(mlir::Type T,
                       llvm::SmallVectorImpl<char>& Result) const override {
     llvm::raw_svector_ostream OS(Result);
-    if (auto CT = dyn_cast<nbdl_spec::CppType>(T))
-      OS << CT.getCppTypename();
-    // Map an alias to its C++ typename as written.
-    else if (auto CAT = dyn_cast<nbdl_spec::CppAliasType>(T))
-      OS << CAT.getCppTypename();
+    // Map a C++ type to its typename as written.
+    if (auto C = dyn_cast<nbdl_spec::CppLikeType>(T))
+      OS << C.getCppTypename();
     else if (isa<nbdl_spec::StringType>(T))
       OS << "::std::string_view";
     // Map a tag to its tag type.
@@ -494,6 +492,20 @@ void nbdl_spec_cpp_alias_type(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateAny<mlir::Type>(Result));
 }
 
+// Create a !nbdl.qual_cpp_alias type from a string-like C++ typename
+// that keeps its cvref qualifiers.
+// (qual-cpp-alias-type typename)
+void nbdl_spec_qual_cpp_alias_type(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() != 1)
+    return C.RaiseError("invalid arity");
+  llvm::StringRef Typename = Args[0].getStringRef();
+  if (Typename.empty())
+    return C.RaiseError("expecting nonempty string-like: {}", Args[0]);
+  mlir::Type Result = nbdl_spec::QualCppAliasType::get(C.MLIRContext.get(),
+                                                      Typename);
+  C.Cont(C.CreateAny<mlir::Type>(Result));
+}
+
 // Create the !nbdl.struct type of a nbdl.define_struct
 // or nbdl.define_alias.
 // (struct-type op)
@@ -537,6 +549,9 @@ void nbdl_spec_create_store_type(schir::Context& C, schir::ValueRefs Args) {
     auto Type = schir::any_cast<mlir::Type>(Arg);
     if (!Type)
       return C.RaiseError("expecting a mlir.type: {}", Arg);
+    if (llvm::isa<nbdl_spec::QualCppAliasType, nbdl_spec::QualCppType>(Type))
+      return C.RaiseError(
+          "a qualified C++ type cannot be an alternative of a store: {}", Arg);
     HasPlaceholder |= schir_common::isPlaceholder(Type) ||
                       nbdl_spec::isRawVariantCppType(Type);
     if (auto RVT = llvm::dyn_cast<nbdl_spec::RawVariantType>(Type))

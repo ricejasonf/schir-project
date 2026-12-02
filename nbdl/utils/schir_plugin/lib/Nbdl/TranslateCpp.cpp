@@ -1347,8 +1347,15 @@ writeVisitExpr(nbdl_spec::VisitOp Op, llvm::raw_ostream& OS) {
     if (auto ST = dyn_cast<StoreType>(T); ST && ST.getAlts().size() == 1)
       T = ST.getAlts().front().getValue();
     llvm::SmallString<64> Typename;
-    if (isa<CppType, RawVariantType, StructType>(T) &&
-        schir::MappableToCpp::lookup(T, Typename))
+    if (!isa<CppType, QualCppType, RawVariantType, StructType>(T) ||
+        !schir::MappableToCpp::lookup(T, Typename))
+      continue;
+    // Collapse the reference of a qualified C++ type to an lvalue.
+    if (isa<QualCppType>(T))
+      Writer.SetLocalVal(Writer.StripStoreCasts(Arg),
+          "::nbdl::detail::declval<::std::type_identity_t<" + Typename +
+          ">&>()");
+    else
       Writer.SetLocalVal(Writer.StripStoreCasts(Arg),
           "::nbdl::detail::declval<" + Typename + "&>()");
   }

@@ -232,12 +232,13 @@ schir::Value EvalStringViewExpr(clang::Parser& P, schir::SchirScheme& HS,
   return Context.CreateString(llvm::StringRef(Chars));
 }
 
-// Print the canonical type with cvref qualifiers stripped.
+// Print the canonical type with cvref qualifiers stripped unless
+// StripCVRef is false.
 // Note that anonymous namespace information is also lost.
-std::string TypeToString(clang::QualType QT) {
-  QT = QT.getCanonicalType()
-         .getNonReferenceType()
-         .getUnqualifiedType();
+std::string TypeToString(clang::QualType QT, bool StripCVRef = true) {
+  QT = QT.getCanonicalType();
+  if (StripCVRef)
+    QT = QT.getNonReferenceType().getUnqualifiedType();
   clang::LangOptions LO;
   clang::PrintingPolicy PP(LO);
   PP.PrintAsCanonical = true;

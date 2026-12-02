@@ -6,6 +6,7 @@
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/ADT/StringSet.h>
 #include <llvm/ADT/Twine.h>
 #include <mlir/AsmParser/AsmParser.h>
 #include <mlir/IR/AttrTypeSubElements.h>
@@ -58,13 +59,15 @@ withSchirClang(SchirClangMutex* SCM,
     return {llvm::success(), {}};
 }
 
-// Get the canonical spelling of a C++ typename.
-std::string canonicalizeCppTypename(schir::SchirClang SchirClang,
+// Get the canonical spelling of a C++ typename with its cvref
+// qualifiers stripped unless StripCVRef is false.
+std::string canonicalizeCppTypename(schir::SchirClang& SchirClang,
                                     mlir::Location L,
-                                    llvm::StringRef Typename) {
+                                    llvm::StringRef Typename,
+                                    bool StripCVRef = true) {
   schir::SourceLocation Loc(mlir::OpaqueLoc
       ::getUnderlyingLocationOrNull<schir::SourceLocationEncoding*>(L));
-  return SchirClang.ParseType(Loc, Typename);
+  return SchirClang.ParseType(Loc, Typename, StripCVRef);
 }
 
 // Get the SchirClang source location of L.
@@ -241,7 +244,10 @@ mlir::Type getSingleAlt(mlir::Value V) {
 // Get the C++ typename of a C++ type, a struct with a C++ definition,
 // a raw variant that maps to C++, or a store with a single alternative
 // of any of these, looking up structs in the module of From.
+// Use the unqualified type of a qualified C++ type.
 std::string getCppTypenameT(mlir::Type T, mlir::Operation* From) {
+  if (auto QT = dyn_cast<nbdl_spec::QualCppType>(T))
+    T = QT.getCppType();
   if (auto ST = dyn_cast<nbdl_spec::StoreType>(T))
     T = getSingleAltT(ST);
   if (auto CT = dyn_cast_or_null<nbdl_spec::CppType>(T))
@@ -844,12 +850,7 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     if (!isa<nbdl_spec::StoreType>(ParamT) ||
         isa<nbdl_spec::StoreType>(Arg.getType()))
       return Arg;
-    // Lift an unknown argument to an unresolved store.
-    auto LiftedT = needsResolve(Arg)
-      ? nbdl_spec::StoreType::get(Arg.getContext())
-      : nbdl_spec::getLiftedStoreType(Arg.getType());
-    return nbdl_spec::LiftStoreOp::create(Rewriter, Arg.getLoc(),
-                                          LiftedT, Arg);
+    return nbdl_spec::LiftStoreOp::create(Rewriter, Arg.getLoc(), Arg);
   }
 
   // Lower to a func.call where arguments that are stores
@@ -869,11 +870,11 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     llvm::SmallVector<mlir::Value, 8> CallArgs;
     for (auto [Arg, ParamT] : llvm::zip(Op.getArgs(),
                                         CalleeFn.getArgumentTypes())) {
-      if (Arg.getType() == ParamT)
-        CallArgs.push_back(Arg);
-      else
+      if (isa<nbdl_spec::StoreType>(Arg.getType()))
         CallArgs.push_back(nbdl_spec::UnwrapOp::create(
               Rewriter, Arg.getLoc(), ParamT, Arg));
+      else
+        CallArgs.push_back(Arg);
     }
 
     mlir::func::CallOp::create(Rewriter, Op.getLoc(), CalleeFn, CallArgs);
@@ -930,8 +931,12 @@ struct InferVisitResultType : OpRewriteSchirClang<nbdl_spec::VisitOp> {
 
     if (mlir::func::FuncOp F = Op.lookupCallee()) {
       llvm::ArrayRef<mlir::Type> ResultTs = F.getResultTypes();
-      if (ResultTs.size() == 1 && !needsResolveT(ResultTs.front()))
+      if (ResultTs.size() == 1 && !needsResolveT(ResultTs.front())) {
         NewT = ResultTs.front();
+        // Use the unqualified type of a qualified C++ result.
+        if (auto QT = dyn_cast<nbdl_spec::QualCppType>(NewT))
+          NewT = QT.getCppType();
+      }
     } else if (llvm::all_of(Op.getArgs(), isCppWriteable)) {
       // All arguments are writeable as C++.
       std::string Typename;
@@ -1086,8 +1091,11 @@ struct InferLiftStoreType : OpRewriteSchirClang<nbdl_spec::LiftStoreOp> {
     if (needsResolveT(ValueT))
       return Rewriter.notifyMatchFailure(Op, "value type not resolved");
 
-    auto NewStoreT = nbdl_spec::isRawVariantCppType(ValueT)
-      ? getFlatStoreType(Op, ValueT)
+    mlir::Type CppT = ValueT;
+    if (auto QT = dyn_cast<nbdl_spec::QualCppType>(ValueT))
+      CppT = QT.getCppType();
+    auto NewStoreT = nbdl_spec::isRawVariantCppType(CppT)
+      ? getFlatStoreType(Op, CppT)
       : nbdl_spec::getLiftedStoreType(ValueT);
     if (!NewStoreT)
       return llvm::failure();
@@ -2178,29 +2186,55 @@ llvm::LogicalResult resolveStorePaths(mlir::Operation* Root) {
 }
 
 // Replace every !nbdl.cpp_alias (including nested types and attributes)
-// with the !nbdl.cpp type of its canonical typename. The flatten pass
+// with the !nbdl.cpp type of its canonical typename and every
+// !nbdl.qual_cpp_alias with its !nbdl.qual_cpp type. The flatten pass
 // does this before the patterns are applied so they may compare C++ types.
 llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
                                            SchirClangMutex& SCM) {
   // The operation being updated for diagnostics.
   mlir::Operation* CurOp = nullptr;
   bool HasError = false;
+  // Report each typename that fails to parse once.
+  llvm::StringSet<> FailedTypenames;
   mlir::AttrTypeReplacer Replacer;
+  // Canonicalize a C++ typename keeping its cvref qualifiers if it is
+  // a qualified type.
   Replacer.addReplacement(
-    [&](nbdl_spec::CppAliasType T) -> std::optional<mlir::Type> {
-      std::string Canonical;
+    [&](nbdl_spec::CppLikeType T)
+        -> std::optional<std::pair<mlir::Type, mlir::WalkResult>> {
+      if (T.getCppType())
+        return std::nullopt;
+      llvm::StringRef Typename = T.getCppTypename();
+      auto Replace = [](mlir::Type NewT) {
+        return std::make_pair(NewT, mlir::WalkResult::skip());
+      };
+      if (FailedTypenames.contains(Typename))
+        return Replace(T);
+      mlir::MLIRContext* Ctx = T.getContext();
+      mlir::Type NewT;
       auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
         [&](schir::SchirClang& SchirClang) {
-          Canonical = canonicalizeCppTypename(SchirClang, CurOp->getLoc(),
-                                              T.getCppTypename());
+          auto Parse = [&](bool StripCVRef) {
+            return canonicalizeCppTypename(SchirClang, CurOp->getLoc(),
+                                           Typename, StripCVRef);
+          };
+          auto CppT = nbdl_spec::CppType::get(Ctx, Parse(/*StripCVRef=*/true));
+          if (SchirClang.HasError() ||
+              !isa<nbdl_spec::QualCppAliasType>(T)) {
+            NewT = CppT;
+            return;
+          }
+          NewT = nbdl_spec::QualCppType::get(Ctx, Parse(/*StripCVRef=*/false),
+                                            CppT);
         });
-      if (llvm::failed(SCResult) || Canonical.empty()) {
+      if (llvm::failed(SCResult)) {
         CurOp->emitError("clang type parsing failed for C++ typename: ")
-          << T.getCppTypename();
+          << Typename;
         HasError = true;
-        return std::nullopt;
+        FailedTypenames.insert(Typename);
+        return Replace(T);
       }
-      return nbdl_spec::CppType::get(T.getContext(), Canonical);
+      return Replace(NewT);
     });
   // Canonicalize the alternatives of a store as a flat set.
   Replacer.addReplacement(

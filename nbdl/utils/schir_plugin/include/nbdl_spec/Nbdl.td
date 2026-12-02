@@ -11,6 +11,7 @@
 include "mlir/IR/AttrTypeBase.td"
 include "mlir/IR/OpBase.td"
 include "mlir/IR/SymbolInterfaces.td"
+include "mlir/Interfaces/InferTypeOpInterface.td"
 include "mlir/Interfaces/SideEffectInterfaces.td"
 include "schir_common/Interfaces.td"
 
@@ -49,7 +50,31 @@ def Nbdl_Unknown : TypeDef<Nbdl_Dialect, "Unknown",
   }];
 }
 
-def Nbdl_Cpp : TypeDef<Nbdl_Dialect, "Cpp", []> {
+def Nbdl_CppLike : TypeInterface<"CppLikeType"> {
+  let description = [{
+    Provide the C++ typename of a type that represents a single C++ type
+    and the canonical !nbdl.cpp type of it if it is known.
+  }];
+  let cppNamespace = "nbdl_spec";
+  let methods = [
+    InterfaceMethod<
+      [{Get the C++ typename.}],
+      /*ReturnType*/"llvm::StringRef",
+      /*MethodName*/"getCppTypename">,
+    InterfaceMethod<[{
+      Get the canonical !nbdl.cpp type with the cvref qualifiers
+      stripped or null if it is not yet canonicalized.
+      }],
+      /*ReturnType*/"mlir::Type",
+      /*MethodName*/"getCppType",
+      /*Args*/(ins),
+      /*MethodBody*/[{}],
+      /*DefaultImplementation*/[{ return {}; }]>
+  ];
+}
+
+def Nbdl_Cpp : TypeDef<Nbdl_Dialect, "Cpp",
+    [DeclareTypeInterfaceMethods<Nbdl_CppLike, ["getCppType"]>]> {
   let mnemonic = "cpp";
   let description = [{
     Represent a single C++ typename. The typename should
@@ -59,7 +84,7 @@ def Nbdl_Cpp : TypeDef<Nbdl_Dialect, "Cpp", []> {
   let assemblyFormat = "`<` $cpp_typename `>`";
 }
 
-def Nbdl_CppAlias : TypeDef<Nbdl_Dialect, "CppAlias", []> {
+def Nbdl_CppAlias : TypeDef<Nbdl_Dialect, "CppAlias", [Nbdl_CppLike]> {
   let mnemonic = "cpp_alias";
   let description = [{
     Represent a C++ typename as it is written which is not necessarily
@@ -68,6 +93,33 @@ def Nbdl_CppAlias : TypeDef<Nbdl_Dialect, "CppAlias", []> {
   }];
   let parameters = (ins StringRefParameter<>:$cpp_typename);
   let assemblyFormat = "`<` $cpp_typename `>`";
+}
+
+def Nbdl_QualCppAlias : TypeDef<Nbdl_Dialect, "QualCppAlias", [Nbdl_CppLike]> {
+  let mnemonic = "qual_cpp_alias";
+  let description = [{
+    Represent a C++ typename as it is written including its cvref
+    qualifiers. The flatten pass replaces it with the !nbdl.qual_cpp
+    type of its canonical typename. It is never an alternative of a
+    store. Lifting a value of this type to a store gives a store of
+    the !nbdl.cpp_alias of the same typename.
+  }];
+  let parameters = (ins StringRefParameter<>:$cpp_typename);
+  let assemblyFormat = "`<` $cpp_typename `>`";
+}
+
+def Nbdl_QualCpp : TypeDef<Nbdl_Dialect, "QualCpp", [Nbdl_CppLike]> {
+  let mnemonic = "qual_cpp";
+  let description = [{
+    Represent a canonical C++ typename that keeps its cvref qualifiers
+    (e.g. a reference parameter of a function) along with the
+    !nbdl.cpp type of that typename with them stripped. It is never an
+    alternative of a store. Lifting a value of this type to a store
+    gives a store of the unqualified type.
+  }];
+  let parameters = (ins StringRefParameter<>:$cpp_typename,
+                        "CppType":$cpp_type);
+  let assemblyFormat = "`<` $cpp_typename `,` qualified($cpp_type) `>`";
 }
 
 def Nbdl_Store : TypeDef<Nbdl_Dialect, "Store", []> {
@@ -933,12 +985,14 @@ def Nbdl_UnwrapOp : Nbdl_Op<"unwrap"> {
   let results = (outs AnyType:$result);
 }
 
-def Nbdl_LiftStoreOp : Nbdl_Op<"lift_store", [Pure]> {
+def Nbdl_LiftStoreOp : Nbdl_Op<"lift_store", [Pure,
+    DeclareOpInterfaceMethods<InferTypeOpInterface>]> {
   let description = [{
     Lift a value of any type that is not a store to a store
     with that type as its single alternative.
     A !nbdl.raw_variant lifts to a store with its types as
-    the alternatives.
+    the alternatives. A qualified C++ type lifts to a store of its
+    unqualified type.
     This is the inverse of UnwrapOp and enables use of the
     value with Nbdl operations.
 
@@ -949,6 +1003,10 @@ def Nbdl_LiftStoreOp : Nbdl_Op<"lift_store", [Pure]> {
   let arguments = (ins AnyType:$value);
   let results = (outs Nbdl_Store:$result);
   let hasVerifier = 1;
+  let extraClassDeclaration = [{
+    static bool isCompatibleReturnTypes(mlir::TypeRange Inferred,
+                                        mlir::TypeRange Actual);
+  }];
 }
 
 #endif

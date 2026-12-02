@@ -6,6 +6,7 @@
 #include <mlir/IR/Dialect.h>
 #include <mlir/IR/OpDefinition.h>
 #include <mlir/Interfaces/ControlFlowInterfaces.h>
+#include <mlir/Interfaces/InferTypeOpInterface.h>
 #include <mlir/Interfaces/SideEffectInterfaces.h>
 #include <schir_common/Interfaces.h>
 #include <llvm/ADT/ArrayRef.h>
@@ -79,6 +80,8 @@ class RestrictEffects
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
 #include "nbdl_spec/NbdlDialect.h.inc"
+
+#include "nbdl_spec/NbdlTypeInterfaces.h.inc"
 
 #define GET_TYPEDEF_CLASSES
 #include "nbdl_spec/NbdlTypes.h.inc"
@@ -158,9 +161,7 @@ ReturnClosureOp getReturnClosure(mlir::Value V);
 // Return true if T is a !nbdl.cpp of a ::nbdl::raw_variant.
 bool isRawVariantCppType(mlir::Type T);
 
-// Get the type of the store that lifts a value of type T where a
-// !nbdl.raw_variant lifts to a store of its types and a
-// ::nbdl::raw_variant lifts to an unresolved store.
+// Get the type of the store that lifts a value of type T.
 StoreType getLiftedStoreType(mlir::Type T);
 
 // Get the ExtractOp whose callback V is or null if there is none.
