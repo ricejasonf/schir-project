@@ -22,6 +22,8 @@ struct app {
   int selected;
 };
 
+inline constexpr struct key_t { } key;
+
 struct result {
   int value = 0;
   bool not_matched = false;
@@ -39,7 +41,9 @@ struct recorder {
 {
 (import (schir base) (schir mlir) (nbdl spec))
 
-(export-cpp match_either_int match_selected_item)
+(export-cpp match_either_int match_selected_item match_composed_item)
+
+(define foo::key 'foo::key)
 
 ; // Select the int alternative of the variant with the path of the int
 ; // alternative of another app.
@@ -63,6 +67,19 @@ struct recorder {
          (lambda (X) (visit Rec X))
          (lambda (X) (visit Rec X)))))
     (else => noop)))
+
+; // Match a path from the root of the rhs of a store-compose on it.
+(define-fn match_composed_item ((S : 'foo::app) (Rec : 'foo::recorder)) -> ()
+  (visit
+    (lambda (Composed)
+      (match (get Composed '.items (get Composed '.selected))
+        ('int =>
+         (lambda (Item)
+           (match-path Composed (get-path Item)
+             (lambda (X) (visit Rec X))
+             (lambda (X) (visit Rec X)))))
+        (else => noop)))
+    (store-compose foo::key (lift-store 5) (lift-store S))))
 
 (finalize-module)
 }
@@ -95,5 +112,11 @@ int main() {
     foo::result R;
     foo::match_selected_item(App, foo::recorder{&R});
     SCHIR_ASSERT(R.value == 0 && !R.not_matched);
+  }
+  {
+    foo::app App{.items = {{1, 10}, {2, 20}}, .selected = 1};
+    foo::result R;
+    foo::match_composed_item(App, foo::recorder{&R});
+    SCHIR_ASSERT(R.value == 10 && !R.not_matched);
   }
 }

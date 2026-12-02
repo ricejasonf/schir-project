@@ -525,13 +525,13 @@ struct nbdl::get_impl<foo::keyed> {
           (lambda (Value) (visit Fn (get-parent Value))))
          (else (visit Fn "nope")))))))
 
-; // Expect the parent of the value matched with the key of a
-; // store_compose to be the composed store.
+; // Expect the value matched with the key of a store_compose
+; // to be a view of its lhs which has the parent of the lhs.
 ; // CHECK-LABEL: @test_get_parent_store_compose_key(
-; // CHECK: [[COMPOSED:%[0-9]+]] = "nbdl.store_compose"
-; // CHECK: "nbdl.match"([[COMPOSED]],
+; // CHECK: ^bb0([[HOLDER:%arg[0-9]+]]: !nbdl.store<!nbdl.cpp<"foo::holder">>):
+; // CHECK: "nbdl.store_compose"
 ; // CHECK-NOT: "nbdl.get_parent"
-; // CHECK: "nbdl.visit"(%arg{{[0-9]+}}, [[COMPOSED]])
+; // CHECK: "nbdl.visit"(%arg{{[0-9]+}}, [[HOLDER]])
 (define-match-fn test_get_parent_store_compose_key (Store Fn)
   (match (get Store)
     ('foo::holder =>
@@ -560,6 +560,21 @@ struct nbdl::get_impl<foo::keyed> {
                                        Holder)
                         '.text)))))))
 
+; // Expect a store_compose to have the parent of its rhs.
+; // CHECK-LABEL: @test_get_parent_store_compose(
+; // CHECK: ^bb0([[HOLDER:%arg[0-9]+]]: !nbdl.store<!nbdl.cpp<"foo::holder">>):
+; // CHECK: "nbdl.store_compose"
+; // CHECK-NOT: "nbdl.get_parent"
+; // CHECK: "nbdl.visit"(%arg{{[0-9]+}}, [[HOLDER]])
+(define-match-fn test_get_parent_store_compose (Store Fn)
+  (match (get Store)
+    ('foo::holder =>
+     (lambda (Holder)
+       (visit Fn (get-parent
+                   (store-compose 'foo::compose_key_v
+                                  (get Holder '.text)
+                                  (get Holder '.plain))))))))
+
 ; // Resolve the parent of a parameter once the match-fn is inlined.
 ; // CHECK-LABEL: @test_get_parent_callee(
 ; // CHECK: "nbdl.get_parent"(%arg0)
@@ -575,6 +590,20 @@ struct nbdl::get_impl<foo::keyed> {
     ('foo::holder =>
      (lambda (Holder)
        (visit test_get_parent_callee (get Holder '.plain) Fn)))))
+
+; // Expect the root of a lifted value to be itself.
+; // CHECK-LABEL: @test_get_root_lift_store(
+; // CHECK: [[STORE:%[0-9]+]] = "nbdl.lift_store"
+; // CHECK-NOT: "nbdl.get_root"
+; // CHECK: "nbdl.visit"(%arg{{[0-9]+}}, [[STORE]])
+(define-match-fn test_get_root_lift_store (Fn)
+  (visit Fn (get-root (lift-store 5))))
+
+; // Resolve the root of a parameter once the match-fn is inlined.
+; // CHECK-LABEL: @test_get_root_callee(
+; // CHECK: "nbdl.get_root"(%arg0)
+(define-match-fn test_get_root_callee (X Fn)
+  (visit Fn (get-root X)))
 
 (write-nbdl-module (finalize-module))
 

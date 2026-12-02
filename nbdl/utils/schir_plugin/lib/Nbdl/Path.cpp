@@ -163,7 +163,7 @@ public:
 private:
   // Return true if V is a root store.
   static bool isRoot(mlir::Value V) {
-    return isa_and_nonnull<LiftStoreOp, StoreComposeOp>(V.getDefiningOp());
+    return isa_and_nonnull<LiftStoreOp>(V.getDefiningOp());
   }
 
   // Count the alternatives of the element that Match selects from

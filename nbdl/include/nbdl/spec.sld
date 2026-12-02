@@ -1774,6 +1774,26 @@
                     (lambda (Value)
                       (Fn (build-get-parent Loc Value)))))))))
 
+    (define (build-get-root Loc Store)
+      (unless (store-value? Store)
+        (error-with-loc Loc "expecting a store to get-root (see lift-store)"))
+      (result
+        (create-op "nbdl.get_root"
+                   (loc: Loc)
+                   (operands: Store)
+                   (attributes:)
+                   (result-types: (!nbdl.store)))))
+
+    ;; Get the root of the state tree of a store as an expr.
+    (define-syntax get-root
+      (syntax-rules ()
+        ((get-root Store)
+         (%expr (syntax-source-loc Store)
+                (lambda (Loc Fn)
+                  (%match-expr Loc Store
+                    (lambda (Value)
+                      (Fn (build-get-root Loc Value)))))))))
+
     ;; Get the static path of a store from its root as an expr.
     ;; The inference passes resolve its !nbdl.path type.
     (define-syntax get-path
@@ -2012,6 +2032,7 @@
     define-fn
     lift-store
     get-parent
+    get-root
     get-path
     match-path
     return

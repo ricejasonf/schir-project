@@ -569,6 +569,8 @@ protected:
     else if (isa<UnitOp>(Op)) return;
     else if (isa<GetParentOp>(Op))
       return SetError("nbdl.get_parent is not resolved", Op);
+    else if (isa<GetRootOp>(Op))
+      return SetError("nbdl.get_root is not resolved", Op);
     else if (isa<GetPathOp>(Op))
       return SetError("nbdl.get_path does not map to c++", Op);
     else if (isa<EmptyOp>(Op))

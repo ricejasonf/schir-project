@@ -679,10 +679,12 @@ static mlir::Type getDecayedKeyType(mlir::MLIRContext* Ctx, mlir::Value Key) {
 mlir::Value nbdl_spec::lookThroughStoreCompose(mlir::Value Store,
                                                mlir::Value Key) {
   mlir::MLIRContext* Ctx = Store.getContext();
-  mlir::Type KeyT = getDecayedKeyType(Ctx, Key);
-  if (!KeyT)
-    return {};
+  mlir::Type KeyT;
   while (auto Compose = Store.getDefiningOp<StoreComposeOp>()) {
+    if (!KeyT)
+      KeyT = getDecayedKeyType(Ctx, Key);
+    if (!KeyT)
+      return {};
     mlir::Type ComposeKeyT = getDecayedKeyType(Ctx, Compose.getKey());
     if (!ComposeKeyT)
       return {};
@@ -693,15 +695,29 @@ mlir::Value nbdl_spec::lookThroughStoreCompose(mlir::Value Store,
   return Store;
 }
 
+// Get the lhs of the store_compose that an access of Store with Key
+// selects or null if it does not select one.
+static mlir::Value getComposedMember(mlir::Value Store, mlir::Value Key) {
+  mlir::Value Forwarded = nbdl_spec::lookThroughStoreCompose(Store, Key);
+  if (auto Compose = Forwarded
+        ? Forwarded.getDefiningOp<nbdl_spec::StoreComposeOp>()
+        : nbdl_spec::StoreComposeOp())
+    return Compose.getLhs();
+  return {};
+}
+
 // Get the store whose member a get with a key descends to.
 mlir::Value nbdl_spec::GetOp::getParentStore(mlir::Value) {
-  if (hasUnitKey())
+  if (hasUnitKey() || getComposedMember(getState(), getKey()))
     return {};
   return lookThroughStoreCompose(getState(), getKey());
 }
 
-// Get the store that a get with a unit key is a view of.
+// Get the store that a get with a unit key or the key of a store_compose
+// is a view of.
 mlir::Value nbdl_spec::GetOp::getAliasedStore(mlir::Value) {
+  if (mlir::Value Member = getComposedMember(getState(), getKey()))
+    return Member;
   if (!hasUnitKey())
     return {};
   return lookThroughStoreCompose(getState(), getKey());
@@ -719,16 +735,33 @@ mlir::Value nbdl_spec::ConstOp::getAliasedStore(mlir::Value) {
 // Get the store whose element a keyed match other than a path match
 // descends to.
 mlir::Value nbdl_spec::MatchOp::getParentStore(mlir::Value) {
-  if (hasUnitKey() || getMatchPath(*this))
+  if (hasUnitKey() || getMatchPath(*this) ||
+      getComposedMember(getStore(), getKey()))
     return {};
   return lookThroughStoreCompose(getStore(), getKey());
 }
 
-// Get the store that a match with a unit key is a view of.
+// Get the store that a match with a unit key or the key of a store_compose
+// is a view of.
 mlir::Value nbdl_spec::MatchOp::getAliasedStore(mlir::Value) {
+  if (getMatchPath(*this))
+    return {};
+  if (mlir::Value Member = getComposedMember(getStore(), getKey()))
+    return Member;
   if (!hasUnitKey())
     return {};
   return lookThroughStoreCompose(getStore(), getKey());
+}
+
+mlir::Value nbdl_spec::StoreComposeOp::getParentStore(mlir::Value) {
+  return {};
+}
+
+// Alias the rhs that the result is a view of unless it is raw.
+mlir::Value nbdl_spec::StoreComposeOp::getAliasedStore(mlir::Value) {
+  if (!llvm::isa<nbdl_spec::StoreType>(getRhs().getType()))
+    return {};
+  return getRhs();
 }
 
 mlir::Value nbdl_spec::MatchEachOp::getParentStore(mlir::Value) {

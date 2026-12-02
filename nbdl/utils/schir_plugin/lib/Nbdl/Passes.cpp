@@ -1909,7 +1909,11 @@ struct ExpandMatchPath : mlir::OpRewritePattern<nbdl_spec::MatchOp> {
     Builder(nbdl_spec::MatchOp Op, mlir::PatternRewriter& Rewriter)
       : Op(Op), Rewriter(Rewriter), Ctx(Op.getContext()),
         Loc(Op.getLoc()), Root(Op.getStore())
-    { }
+    {
+      // Expand the path from the store that a store_compose is a view of.
+      while (auto Compose = Root.getDefiningOp<nbdl_spec::StoreComposeOp>())
+        Root = Compose.getRhs();
+    }
 
     // Build the matches of the path from the root to its node.
     void build() {
@@ -2057,6 +2061,36 @@ struct ResolveGetParent : mlir::OpRewritePattern<nbdl_spec::GetParentOp> {
   }
 };
 
+// Replace the result of `get_root` with the value from the `lift_store`.
+struct ResolveGetRoot : mlir::OpRewritePattern<nbdl_spec::GetRootOp> {
+  using mlir::OpRewritePattern<nbdl_spec::GetRootOp>::OpRewritePattern;
+
+  llvm::LogicalResult matchAndRewrite(
+      nbdl_spec::GetRootOp Op,
+      mlir::PatternRewriter& Rewriter) const override {
+    mlir::Value Store = Op.getStore();
+    if (Store.getDefiningOp<nbdl_spec::LiftStoreOp>()) {
+      Rewriter.replaceOp(Op, Store);
+      return llvm::success();
+    }
+    mlir::Operation* Owner = isa<mlir::BlockArgument>(Store)
+      ? cast<mlir::BlockArgument>(Store).getOwner()->getParentOp()
+      : Store.getDefiningOp();
+    auto MatchLike = dyn_cast_or_null<nbdl_spec::MatchLike>(Owner);
+    if (!MatchLike)
+      return Rewriter.notifyMatchFailure(Op, "store is not match-like");
+
+    // Resolve the root of a view of a store or else of its parent.
+    mlir::Value Next = MatchLike.getAliasedStore(Store);
+    if (!Next)
+      Next = MatchLike.getParentStore(Store);
+    if (!Next)
+      return Rewriter.notifyMatchFailure(Op, "parent is not known");
+    Rewriter.replaceOpWithNewOp<nbdl_spec::GetRootOp>(Op, Op.getType(), Next);
+    return llvm::success();
+  }
+};
+
 // Set the result type of a get_path outside of a match-fn
 // to the path of its store once it resolves.
 struct ResolveGetPath : mlir::OpRewritePattern<nbdl_spec::GetPathOp> {
@@ -2084,11 +2118,13 @@ llvm::LogicalResult resolveStoreParents(mlir::Operation* Root) {
   // Do not touch any other operation (e.g. erase a dead closure.)
   llvm::SmallVector<mlir::Operation*, 8> Ops;
   Root->walk([&](mlir::Operation* Op) {
-    if (isa<nbdl_spec::MatchOp, nbdl_spec::GetParentOp>(Op))
+    if (isa<nbdl_spec::MatchOp, nbdl_spec::GetParentOp,
+            nbdl_spec::GetRootOp>(Op))
       Ops.push_back(Op);
   });
   mlir::RewritePatternSet PS(Root->getContext());
-  PS.add<ForwardStoreComposeMatch, ResolveGetParent>(Root->getContext());
+  PS.add<ForwardStoreComposeMatch, ResolveGetParent, ResolveGetRoot>(
+      Root->getContext());
   mlir::GreedyRewriteConfig Config;
   Config.setStrictness(mlir::GreedyRewriteStrictness::ExistingAndNewOps);
   return mlir::applyOpPatternsGreedily(Ops, std::move(PS), Config);
@@ -2096,7 +2132,7 @@ llvm::LogicalResult resolveStoreParents(mlir::Operation* Root) {
 
 // Check that every block argument of store type outside of a match-fn
 // is introduced by a match-like operation and that every get_parent
-// outside of a match-fn is resolved.
+// and get_root outside of a match-fn is resolved.
 llvm::LogicalResult checkStoreParents(mlir::Operation* Root) {
   bool HasError = false;
   Root->walk<mlir::WalkOrder::PreOrder>([&](mlir::Operation* Op) {
@@ -2114,16 +2150,16 @@ llvm::LogicalResult checkStoreParents(mlir::Operation* Root) {
       }
     }
 
-    auto GetParent = dyn_cast<nbdl_spec::GetParentOp>(Op);
-    if (!GetParent)
+    if (!isa<nbdl_spec::GetParentOp, nbdl_spec::GetRootOp>(Op))
       return mlir::WalkResult::advance();
-    mlir::Value Store = GetParent.getStore();
+    llvm::StringRef What = isa<nbdl_spec::GetParentOp>(Op) ? "parent" : "root";
+    mlir::Value Store = Op->getOperand(0);
     auto Arg = dyn_cast<mlir::BlockArgument>(Store);
     if (auto Loop = Arg ? dyn_cast<nbdl_spec::LoopOp>(
                               Arg.getOwner()->getParentOp())
                         : nbdl_spec::LoopOp()) {
-      mlir::InFlightDiagnostic Diag = GetParent.emitError(
-          "parent of store cannot be resolved in recursive context");
+      mlir::InFlightDiagnostic Diag = Op->emitError(
+          What + " of store cannot be resolved in recursive context");
       // Point at each recursive visit that passes a different store.
       mlir::Value Init = Loop.getInits()[Arg.getArgNumber()];
       for (nbdl_spec::ContinueOp C : getContinues(Loop)) {
@@ -2131,12 +2167,10 @@ llvm::LogicalResult checkStoreParents(mlir::Operation* Root) {
         if (V != Arg && V != Init)
           Diag.attachNote(C.getLoc()) << "the recursive visit is here";
       }
-    } else if (isa_and_nonnull<nbdl_spec::LiftStoreOp,
-                                nbdl_spec::StoreComposeOp>(
-                 Store.getDefiningOp()))
-      GetParent.emitError("root store has no parent");
+    } else if (Store.getDefiningOp<nbdl_spec::LiftStoreOp>())
+      Op->emitError("root store has no parent");
     else
-      GetParent.emitError("unable to resolve the parent of a store");
+      Op->emitError("unable to resolve the ") << What << " of a store";
     HasError = true;
     return mlir::WalkResult::advance();
   });
@@ -2312,6 +2346,7 @@ public:
                               mlir::PatternBenefit(2));
     PS.add<ForwardStoreComposeMatch>(Ctx);
     PS.add<ResolveGetParent>(Ctx);
+    PS.add<ResolveGetRoot>(Ctx);
     PS.add<ResolveGetPath>(Ctx);
     PS.add<ExpandMatchPath>(Ctx, mlir::PatternBenefit(0));
     PS.add<InlineVisit>(SchirClangOpt.get(), Ctx,

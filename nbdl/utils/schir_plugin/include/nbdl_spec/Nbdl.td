@@ -448,12 +448,23 @@ def Nbdl_GetParentOp : Nbdl_Op<"get_parent", []> {
   let results = (outs Nbdl_Store:$result);
 }
 
+def Nbdl_GetRootOp : Nbdl_Op<"get_root", []> {
+  let description = [{
+    Get the root of the state tree of a store (ie the result of a
+    LiftStoreOp) which is the store itself if it is a root.
+    The flatten pass replaces the result with the root by applying
+    GetParentOp until it reaches a root.
+  }];
+
+  let arguments = (ins Nbdl_Store:$store);
+  let results = (outs Nbdl_Store:$result);
+}
+
 def Nbdl_GetPathOp : Nbdl_Op<"get_path", []> {
   let description = [{
     Get the canonically unique static path of a distinct store object from its
     root. The result type is the unresolved !nbdl.path until it is inferred
-    as the path of the store. Roots are only the result of a LiftStoreOp or
-    StoreComposeOp.
+    as the path of the store. Roots are only the result of a LiftStoreOp.
   }];
 
   let arguments = (ins Nbdl_Store:$store);
@@ -528,11 +539,17 @@ def Nbdl_StructNameOp : Nbdl_Op<"struct_name", [Pure]> {
   let hasVerifier = 1;
 }
 
-def Nbdl_StoreComposeOp : Nbdl_Op<"store_compose", []> {
+def Nbdl_StoreComposeOp : Nbdl_Op<"store_compose",
+    [DeclareOpInterfaceMethods<Nbdl_MatchLike>]> {
   let description = [{
     Add a value $lhs as a member to another store $rhs using a key $key
     to access the member. The type $key will shadow any key of the same
     type in $rhs (ie values are not considered.)
+
+    The result is a view of $rhs, so it has the parent, root, and path
+    of $rhs. An access with $key is a view of $lhs and an access with any
+    other key reads from $rhs, so the nodes of each keep their paths in
+    their own tree.
 
     (Writing logic to shadow a subset of key
      values is better implemented in C++.)

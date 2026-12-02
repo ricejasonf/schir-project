@@ -4,6 +4,9 @@
 // RUN: clang++ -std=c++26 -I %schir_module_path -I %nbdl_module_path \
 // RUN:   -fplugin=SchirClang.so \
 // RUN:   -DTEST_LOOP_CARRIED -fsyntax-only -Xclang -verify %s
+// RUN: clang++ -std=c++26 -I %schir_module_path -I %nbdl_module_path \
+// RUN:   -fplugin=SchirClang.so \
+// RUN:   -DTEST_ROOT_LOOP_CARRIED -fsyntax-only -Xclang -verify %s
 
 #include <nbdl/spec.hpp>
 
@@ -45,6 +48,23 @@ struct node {
     (visit parent_of_loop (get Node '.next) Fn)))
 (define-match-fn parent_of_loop_arg (Node Fn)
   (visit parent_of_loop Node Fn))
+(finalize-module)
+}
+#endif
+
+#ifdef TEST_ROOT_LOOP_CARRIED
+// expected-note@+8 {{root of store cannot be resolved in recursive context}}
+// expected-note@+8 {{the recursive visit is here}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(export-cpp root_of_loop_arg)
+(define-match-fn root_of_loop (Node Fn)
+  (match-if (visit '|std::equal_to<int>{}| (get Node '.count) '|int{0}|)
+    (visit Fn (get-root Node))
+    (visit root_of_loop (get Node '.next) Fn)))
+(define-match-fn root_of_loop_arg (Node Fn)
+  (visit root_of_loop Node Fn))
 (finalize-module)
 }
 #endif
