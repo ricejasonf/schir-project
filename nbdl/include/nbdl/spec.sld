@@ -1340,10 +1340,7 @@
             (error-with-loc Loc "expecting a store to listen (see lift-store)"))
           (create-op "nbdl.listen"
                      (loc: Loc)
-                     (operands: (car Results)
-                                (build-get-root Loc (car Results))
-                                (build-get-path Loc (car Results))
-                                (cadr Results))
+                     (operands: (car Results) (cadr Results))
                      (attributes:
                        ("message" (type-attr (%cpp-or-type Type Loc))))
                      (result-types:))))

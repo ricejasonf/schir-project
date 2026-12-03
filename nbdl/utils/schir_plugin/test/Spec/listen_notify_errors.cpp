@@ -126,7 +126,7 @@ inline constexpr auto ignore = [](auto const&...) { };
 #endif
 
 #ifdef TEST_HANDLER
-// expected-note@+7 {{expecting a match-fn as the handler of listen}}
+// expected-note@+7 {{expecting a function name as the handler of listen}}
 #pragma schir_scheme
 {
 (import (nbdl spec))

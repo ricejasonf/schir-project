@@ -889,11 +889,11 @@ def Nbdl_AssignOp : Nbdl_Op<"assign", [Terminator]> {
 
 def Nbdl_ListenOp : Nbdl_Op<"listen", [Terminator]> {
   let description = [{
-    Register the match-fn named by $handler to receive each message of
+    Register the function named by $handler (a nbdl.func_name)
+    to receive each message of
     type $message that is notified on the root of $listener. The handler
     is visited with the node at the path of $listener and the message
-    whenever that path matches in the current state. $root and $path are
-    the get_root and get_path of $listener.
+    whenever that path matches in the current state.
 
     Each operation that encloses the listen up to its function must be a
     nbdl.scope or a match that selects a node on the path of $listener
@@ -905,8 +905,6 @@ def Nbdl_ListenOp : Nbdl_Op<"listen", [Terminator]> {
 
   let arguments = (ins TypeAttr:$message,
                        Nbdl_Store:$listener,
-                       Nbdl_Store:$root,
-                       Nbdl_Path:$path,
                        AnyType:$handler);
   let results = (outs);
 }

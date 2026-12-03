@@ -2174,7 +2174,7 @@ mlir::func::FuncOp getOrCreateNotifyHandler(mlir::Operation* From,
 // null if there is none. Treat a match whose node has no known path as
 // such an operation.
 mlir::Operation* getInvalidListenParent(nbdl_spec::ListenOp Op,
-                                        nbdl_spec::PathType Path) {
+                                        nbdl_spec::RootedPath Listener) {
   for (mlir::Operation* Child = Op; mlir::Operation* Parent =
          Child->getParentOp(); Child = Parent) {
     if (isa<mlir::func::FuncOp>(Parent))
@@ -2186,8 +2186,8 @@ mlir::Operation* getInvalidListenParent(nbdl_spec::ListenOp Op,
       return Parent;
     mlir::FailureOr<nbdl_spec::RootedPath> Node = nbdl_spec::resolveStorePath(
         Op, Body->getArgument(0), /*Diagnose=*/false);
-    if (llvm::failed(Node) || Node->Root != Op.getRoot() ||
-        !nbdl_spec::isPathPrefixExact(Node->Path, Path))
+    if (llvm::failed(Node) || Node->Root != Listener.Root ||
+        !nbdl_spec::isPathPrefixExact(Node->Path, Listener.Path))
       return Parent;
   }
   return nullptr;
@@ -2199,19 +2199,48 @@ bool isInUninlinedBody(mlir::Operation* Op) {
          isInClosure(Op, /*Root=*/nullptr);
 }
 
-// Get the resolved path of the listener of a listen or null.
-nbdl_spec::PathType getListenerPath(nbdl_spec::ListenOp Op) {
-  auto Path = cast<nbdl_spec::PathType>(Op.getPath().getType());
-  return Path.isResolved() ? Path : nbdl_spec::PathType();
-}
+// Hold the root type, the listener path, and the handler of a listen.
+struct ListenTarget {
+  mlir::Type RootAltT;
+  nbdl_spec::PathType Path;
+  mlir::FlatSymbolRefAttr Handler;
+};
 
-// Get the match-fn that a listen names as its handler or null.
-nbdl_spec::DefineMatchFnOp lookupListenHandler(nbdl_spec::ListenOp Op) {
-  nbdl_spec::FuncNameOp Name = nbdl_spec::getFuncName(Op.getHandler());
-  if (!Name)
-    return {};
-  return mlir::SymbolTable::lookupNearestSymbolFrom<
-      nbdl_spec::DefineMatchFnOp>(Op, Name.getNameAttr());
+// Get the target of a listen or fail setting Reason,
+// emitting an error at the listen if Diagnose is set.
+mlir::FailureOr<ListenTarget> resolveListenTarget(nbdl_spec::ListenOp Op,
+                                                  bool Diagnose,
+                                                  llvm::StringRef& Reason) {
+  mlir::FailureOr<nbdl_spec::RootedPath> Listener =
+    nbdl_spec::resolveStorePath(Op, Op.getListener(), Diagnose);
+  if (llvm::failed(Listener)) {
+    Reason = "listener path is not resolved";
+    return mlir::failure();
+  }
+  if (mlir::Operation* Parent = getInvalidListenParent(Op, *Listener)) {
+    Reason = "listen is under a condition";
+    if (Diagnose)
+      Op.emitError("listen must be under only scopes and matches of nodes "
+                   "on the path of its listener")
+        .attachNote(Parent->getLoc()) << "the enclosing operation is here";
+    return mlir::failure();
+  }
+  mlir::Type RootAltT = getSingleAlt(Listener->Root);
+  if (!RootAltT) {
+    Reason = "root type is not single";
+    if (Diagnose)
+      Op.emitError("the root of a listener must have a single known type");
+    return mlir::failure();
+  }
+  auto HandlerT =
+    dyn_cast<nbdl_spec::FuncNameType>(Op.getHandler().getType());
+  if (!HandlerT) {
+    Reason = "handler is not a func_name";
+    if (Diagnose)
+      Op.emitError("expecting a function name as the handler of listen");
+    return mlir::failure();
+  }
+  return ListenTarget{RootAltT, Listener->Path, HandlerT.getName()};
 }
 
 // Append a listener to the notify handler of its message type and
@@ -2223,33 +2252,21 @@ struct ResolveListen : mlir::OpRewritePattern<nbdl_spec::ListenOp> {
       nbdl_spec::ListenOp Op, mlir::PatternRewriter& Rewriter) const override {
     if (isInUninlinedBody(Op))
       return Rewriter.notifyMatchFailure(Op, "listen is not inlined");
-    if (!Op.getRoot().getDefiningOp<nbdl_spec::LiftStoreOp>())
-      return Rewriter.notifyMatchFailure(Op, "root is not resolved");
-    nbdl_spec::PathType Path = getListenerPath(Op);
-    if (!Path)
-      return Rewriter.notifyMatchFailure(Op, "listener path is not resolved");
-    mlir::Type RootAltT = getSingleAlt(Op.getRoot());
-    if (!RootAltT)
-      return Rewriter.notifyMatchFailure(Op, "root type is not single");
-    if (getInvalidListenParent(Op, Path))
-      return Rewriter.notifyMatchFailure(Op, "listen is under a condition");
-    nbdl_spec::DefineMatchFnOp MatchFn = lookupListenHandler(Op);
-    if (!MatchFn)
-      return Rewriter.notifyMatchFailure(Op, "handler is not a match-fn");
+    llvm::StringRef Reason;
+    mlir::FailureOr<ListenTarget> Target =
+      resolveListenTarget(Op, /*Diagnose=*/false, Reason);
+    if (llvm::failed(Target))
+      return Rewriter.notifyMatchFailure(Op, Reason);
 
     mlir::func::FuncOp Handler =
       getOrCreateNotifyHandler(Op, Op.getMessage(), Rewriter);
-    appendListener(Rewriter, Op.getLoc(), Handler, RootAltT, Path,
-                   mlir::FlatSymbolRefAttr::get(MatchFn.getSymNameAttr()));
-    mlir::Operation* GetPath = Op.getPath().getDefiningOp();
+    appendListener(Rewriter, Op.getLoc(), Handler, Target->RootAltT,
+                   Target->Path, Target->Handler);
     Rewriter.replaceOpWithNewOp<nbdl_spec::NoOp>(Op, Op.getListener());
-    // Erase the get_path of the listener since it does not translate to C++.
-    if (GetPath && GetPath->use_empty())
-      Rewriter.eraseOp(GetPath);
     return llvm::success();
   }
 
-  // Add a scope that visits MatchFn with the node at Path from the root
+  // Add a scope that visits Fn with the node at Path from the root
   // and the message before the terminator of Handler.
   //  nbdl.scope {
   //    %root = "nbdl.lift_store"(%arg0)
@@ -2260,7 +2277,7 @@ struct ResolveListen : mlir::OpRewritePattern<nbdl_spec::ListenOp> {
   //      %path = "nbdl.tag"() : () -> !nbdl.path<...>
   //      "nbdl.match"(%typed_root, %path) ({
   //      ^bb0(%node: !nbdl.store):
-  //        "nbdl.visit"(@MatchFn, %node, %arg1)
+  //        "nbdl.visit"(@Fn, %node, %arg1)
   //      }, {
   //      ^bb0(%not_matched: !nbdl.store):
   //        "nbdl.noop"(%not_matched)
@@ -2273,7 +2290,7 @@ struct ResolveListen : mlir::OpRewritePattern<nbdl_spec::ListenOp> {
   static void appendListener(mlir::PatternRewriter& Rewriter,
                              mlir::Location Loc, mlir::func::FuncOp Handler,
                              mlir::Type RootAltT, nbdl_spec::PathType Path,
-                             mlir::FlatSymbolRefAttr MatchFn) {
+                             mlir::FlatSymbolRefAttr FnName) {
     mlir::MLIRContext* Ctx = Rewriter.getContext();
     mlir::Block& Body = Handler.getBody().front();
     mlir::Value RootArg = Body.getArgument(0);
@@ -2300,7 +2317,7 @@ struct ResolveListen : mlir::OpRewritePattern<nbdl_spec::ListenOp> {
     mlir::Block* Then = Rewriter.createBlock(&PathMatch.getOverloads()[0], {},
         {nbdl_spec::StoreType::get(Ctx)}, {Loc});
     auto Fn = nbdl_spec::FuncNameOp::create(Rewriter, Loc,
-        nbdl_spec::FuncNameType::get(Ctx, MatchFn), MatchFn);
+        nbdl_spec::FuncNameType::get(Ctx, FnName), FnName);
     auto Visit = nbdl_spec::VisitOp::create(Rewriter, Loc,
         nbdl_spec::UnknownType::get(Ctx), Fn,
         mlir::ValueRange{Then->getArgument(0), MessageArg});
@@ -2435,26 +2452,9 @@ llvm::LogicalResult checkMatchPaths(mlir::Operation* Root) {
 
 // Report why the flatten pass did not resolve a listen.
 void diagnoseListen(nbdl_spec::ListenOp Op) {
-  nbdl_spec::PathType Path = getListenerPath(Op);
-  if (!Op.getRoot().getDefiningOp<nbdl_spec::LiftStoreOp>() || !Path) {
-    Op.emitError("unable to resolve the root and path of the listener");
-    return;
-  }
-  if (mlir::Operation* Parent = getInvalidListenParent(Op, Path)) {
-    Op.emitError("listen must be under only scopes and matches of nodes "
-                 "on the path of its listener")
-      .attachNote(Parent->getLoc()) << "the enclosing operation is here";
-    return;
-  }
-  if (!getSingleAlt(Op.getRoot())) {
-    Op.emitError("the root of a listener must have a single known type");
-    return;
-  }
-  if (!lookupListenHandler(Op)) {
-    Op.emitError("expecting a match-fn as the handler of listen");
-    return;
-  }
-  Op.emitError("unable to resolve listen");
+  llvm::StringRef Reason;
+  if (llvm::succeeded(resolveListenTarget(Op, /*Diagnose=*/true, Reason)))
+    Op.emitError("unable to resolve listen");
 }
 
 // Report why the flatten pass did not resolve a notify.
