@@ -48,6 +48,11 @@ inline constexpr llvm::StringLiteral CAdapterAttrName = "nbdl.c_adapter";
 inline constexpr llvm::StringLiteral ForwardDeclaredAttrName =
   "nbdl.forward_declared";
 
+// The attribute that marks a function created by the flatten pass to
+// notify the listeners of a message type. Its value is the message type.
+inline constexpr llvm::StringLiteral NotifyHandlerAttrName =
+  "nbdl.notify_handler";
+
 // The attribute that marks a function to become the entry point of a
 // shader in the nbdl-to-spirv pass. Its value is a dictionary of the
 // entry point name, execution model, and the interface variable of each
@@ -107,6 +112,9 @@ mlir::Value lookThroughStoreCompose(mlir::Value Store, mlir::Value Key);
 
 // Indicate if Prefix may resolve to the prefix of P.
 bool isPathPrefix(PathType Prefix, PathType P);
+
+// Indicate if the keys of Prefix are exactly the first keys of P.
+bool isPathPrefixExact(PathType Prefix, PathType P);
 
 // Indicate if A may resolve to a prefix of B or vice versa.
 bool mayAliasPaths(PathType A, PathType B);

@@ -58,6 +58,14 @@ struct AssignAccess
   bool isMutated(mlir::Operation*, mlir::OpOperand&) const { return true; }
 };
 
+// State that a notify mutates its subject.
+struct NotifyAccess
+    : schir_common::ValueAccess::ExternalModel<NotifyAccess, NotifyOp> {
+  bool isMutated(mlir::Operation* O, mlir::OpOperand& Operand) const {
+    return &Operand == &cast<NotifyOp>(O).getSubjectMutable();
+  }
+};
+
 // Attach MatchLikeAccess to each of Ops.
 template <typename... Ops>
 void attachMatchLikeAccess(mlir::MLIRContext& Context) {
@@ -71,5 +79,6 @@ void nbdl_spec::registerValueAccess(mlir::DialectRegistry& Registry) {
                           LoopOp>(*Context);
     VisitOp::attachInterface<VisitAccess>(*Context);
     AssignOp::attachInterface<AssignAccess>(*Context);
+    NotifyOp::attachInterface<NotifyAccess>(*Context);
   });
 }

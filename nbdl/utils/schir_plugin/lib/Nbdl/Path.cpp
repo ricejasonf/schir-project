@@ -56,6 +56,17 @@ bool nbdl_spec::isPathPrefix(PathType Prefix, PathType P) {
   return isKeyPrefix(Prefix.getKeys(), P.getKeys());
 }
 
+bool nbdl_spec::isPathPrefixExact(PathType Prefix, PathType P) {
+  if (Prefix.isRoot())
+    return true;
+  if (P.isRoot())
+    return false;
+  llvm::ArrayRef<mlir::TypeAttr> PrefixKeys = Prefix.getKeys();
+  llvm::ArrayRef<mlir::TypeAttr> Keys = P.getKeys();
+  return PrefixKeys.size() <= Keys.size() &&
+         PrefixKeys == Keys.take_front(PrefixKeys.size());
+}
+
 bool nbdl_spec::mayAliasPaths(PathType A, PathType B) {
   return isPathPrefix(A, B) || isPathPrefix(B, A);
 }

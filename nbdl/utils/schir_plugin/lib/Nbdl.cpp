@@ -648,6 +648,23 @@ void nbdl_spec_is_forward_declared_struct(schir::Context& C,
   C.Cont(schir::Bool(Def && Def.isForwardDeclared()));
 }
 
+// Get the list of the notify handlers that the flatten pass created
+// in a module in order.
+// (notify-handlers module)
+void nbdl_spec_notify_handlers(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() != 1)
+    return C.RaiseError("invalid arity");
+  auto Module = dyn_cast_or_null<mlir::ModuleOp>(
+      dyn_cast<mlir::Operation>(Args.front()));
+  if (!Module)
+    return C.RaiseError("expecting builtin.module: {}", Args.front());
+  llvm::SmallVector<schir::Value, 4> Handlers;
+  for (auto Fn : Module.getOps<mlir::func::FuncOp>())
+    if (Fn->hasAttr(nbdl_spec::NotifyHandlerAttrName))
+      Handlers.push_back(schir::Value(Fn.getOperation()));
+  C.Cont(C.CreateList(Handlers));
+}
+
 // Create a !nbdl.variant of mlir.types in order.
 // (variant-type type ...)
 void nbdl_spec_variant_type(schir::Context& C, schir::ValueRefs Args) {

@@ -301,6 +301,10 @@ def Nbdl_Type : AnyTypeOf<[Nbdl_Store,
                            Nbdl_Unit,
                            Nbdl_Tag]>;
 
+// Accept a type whose value is empty and carries information only at
+// compile-time (ie a tag or a static path).
+def Nbdl_TagLike : AnyTypeOf<[Nbdl_Tag, Nbdl_Path]>;
+
 // Implicitly default to the unit type for keys.
 // Keys may be any value (e.g. a literal or member name.)
 def Nbdl_Key : Optional<AnyType>;
@@ -502,9 +506,11 @@ def Nbdl_ConstexprOp : Nbdl_Op<"constexpr", []> {
 
 def Nbdl_TagOp : Nbdl_Op<"tag", [Pure]> {
   let description = [{
-    Create the value of a tag type for use as a key.
+    Create the value of a tag type for use as a key. The value of a path
+    type is the key of a path match, which expands into nested matches before
+    translation to C++.
   }];
-  let results = (outs Nbdl_Tag:$result);
+  let results = (outs Nbdl_TagLike:$result);
 }
 
 def Nbdl_MemberNameOp : Nbdl_Op<"member_name", [Pure]> {
@@ -878,6 +884,49 @@ def Nbdl_AssignOp : Nbdl_Op<"assign", [Terminator]> {
   }];
 
   let arguments = (ins AnyType:$dest, AnyType:$src);
+  let results = (outs);
+}
+
+def Nbdl_ListenOp : Nbdl_Op<"listen", [Terminator]> {
+  let description = [{
+    Register the match-fn named by $handler to receive each message of
+    type $message that is notified on the root of $listener. The handler
+    is visited with the node at the path of $listener and the message
+    whenever that path matches in the current state. $root and $path are
+    the get_root and get_path of $listener.
+
+    Each operation that encloses the listen up to its function must be a
+    nbdl.scope or a match that selects a node on the path of $listener
+    (ie its block argument has a prefix of that path.)
+
+    The flatten pass appends the listener to the notify handler of
+    $message (see NotifyOp) and replaces the listen with a nbdl.noop.
+  }];
+
+  let arguments = (ins TypeAttr:$message,
+                       Nbdl_Store:$listener,
+                       Nbdl_Store:$root,
+                       Nbdl_Path:$path,
+                       AnyType:$handler);
+  let results = (outs);
+}
+
+def Nbdl_NotifyOp : Nbdl_Op<"notify", [Terminator]> {
+  let description = [{
+    Notify the listeners of the type of $message on the root of $subject.
+    It is treated as a mutation of $subject since a listener may send
+    another message.
+
+    The flatten pass replaces it with a visit on the notify handler of
+    the type of $message, a func.func that the pass creates with the
+    attribute `nbdl.notify_handler`. The handler takes the root and the
+    message, and it matches the path of each listener of that type from
+    the root if the root has the type of the root of the listener.
+    A handler with no listeners is erased with each call on it once
+    inference is done.
+  }];
+
+  let arguments = (ins AnyType:$message, Nbdl_Store:$subject);
   let results = (outs);
 }
 

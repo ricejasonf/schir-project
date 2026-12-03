@@ -18,6 +18,8 @@
       (load-builtin "nbdl_spec_translate_cpp"))
     (define declare-cpp
       (load-builtin "nbdl_spec_declare_cpp"))
+    (define notify-handlers
+      (load-builtin "nbdl_spec_notify_handlers"))
     (define define-llvm-wrapper
       (load-builtin "nbdl_spec_define_llvm_wrapper"))
     (define mark-c-adapter
@@ -292,11 +294,16 @@
                          (emit-cpp Module translate-cpp))
       (%finalize-exports CppOps %function-op?
                          (emit-cpp Module declare-cpp))
+      ; TODO Make notify-handlers export the same as the subject type.
+      ;      (ie not hard coded to C++)
+      ;; Declare the notify handlers that the inference passes created.
+      (for-each (emit-cpp Module declare-cpp) (notify-handlers Module))
       ;; Functions lowered to LLVM are called from C++ via wrappers.
       (%finalize-exports COps %function-op?
                          (emit-cpp Module define-llvm-wrapper))
       (%finalize-exports CppOps %function-op?
                          (emit-cpp Module translate-cpp))
+      (for-each (emit-cpp Module translate-cpp) (notify-handlers Module))
       ;; Lower each function once for every exit dialect module.
       (%finalize-exports COps lower-op? add-to-lower-module)
       (%finalize-exports CInternalOps lower-op? add-to-lower-module)
@@ -1322,6 +1329,61 @@
                      (%single-expr Dest)
                      (%single-expr Src)))))
 
+    (define (listen-aux Loc Type ListenerExpr HandlerExpr)
+      (when matching-results?
+        (error-with-loc Loc "listen has no result"))
+      (close-previous-scope)
+      (%match-results
+        (list ListenerExpr HandlerExpr)
+        (lambda (Results)
+          (unless (store-value? (car Results))
+            (error-with-loc Loc "expecting a store to listen (see lift-store)"))
+          (create-op "nbdl.listen"
+                     (loc: Loc)
+                     (operands: (car Results)
+                                (build-get-root Loc (car Results))
+                                (build-get-path Loc (car Results))
+                                (cadr Results))
+                     (attributes:
+                       ("message" (type-attr (%cpp-or-type Type Loc))))
+                     (result-types:))))
+      (%make-discard Loc))
+
+    ;; Register the match-fn Handler to be visited with the node at the
+    ;; path of Listener and the message for each message of Type that is
+    ;; notified on the root of Listener while that path matches.
+    (define-syntax listen
+      (syntax-rules ()
+        ((listen Type Listener Handler)
+         (listen-aux (syntax-source-loc Listener)
+                     Type
+                     (%single-expr Listener)
+                     (%single-expr+ Handler)))))
+
+    (define (notify-aux Loc SubjectExpr MessageExpr)
+      (when matching-results?
+        (error-with-loc Loc "notify has no result"))
+      (close-previous-scope)
+      (%match-results
+        (list MessageExpr SubjectExpr)
+        (lambda (Results)
+          (unless (store-value? (cadr Results))
+            (error-with-loc Loc "expecting a store to notify (see lift-store)"))
+          (create-op "nbdl.notify"
+                     (loc: Loc)
+                     (operands: Results)
+                     (attributes:)
+                     (result-types:))))
+      (%make-discard Loc))
+
+    ;; Notify the listeners of the type of Message on the root of Subject.
+    (define-syntax notify
+      (syntax-rules ()
+        ((notify Subject Message)
+         (notify-aux (syntax-source-loc Subject)
+                     (%single-expr Subject)
+                     (%single-expr Message)))))
+
     ;; Make a store callable (in scheme) strictly for use
     ;; with syntax that use => on procs or stores
     ;; representing a visitor.
@@ -2033,6 +2095,8 @@
     lift-store
     get-parent
     get-root
+    listen
+    notify
     get-path
     match-path
     return
