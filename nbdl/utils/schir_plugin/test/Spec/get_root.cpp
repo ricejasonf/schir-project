@@ -39,7 +39,8 @@ namespace foo {
     set_count_from_match
     set_count_from_message
     set_name_from_message
-    set_count_from_composite)
+    set_count_from_composite
+    set_count_in_loop)
 
   (define foo::message_key 'foo::message_key)
 
@@ -100,6 +101,20 @@ namespace foo {
                  (get Root foo::message_key '.value)))
       (store-compose foo::message_key Msg (get Outer '.inner))))
 
+  ; // Get the root and the parent of a store that every recursive visit
+  ; // passes unchanged.
+  (define-match-fn count_down_to_root (Outer)
+    (match-if (visit '|std::equal_to<int>{}| (get Outer '.count) '|int{0}|)
+      (assign! (get (get-root (get Outer '.inner '.value)) '.count)
+               (get (get-parent (get Outer '.inner '.value)) '.value))
+      (visit (lambda ()
+               (assign! (get Outer '.count)
+                        (visit '|std::minus<int>{}| (get Outer '.count)
+                               '|int{1}|))
+               (visit count_down_to_root Outer)))))
+  (define-match-fn set_count_in_loop (Outer)
+    (visit count_down_to_root Outer))
+
   (finalize-module)
 }
 }  // namespace foo
@@ -125,4 +140,9 @@ int main() {
 
   foo::set_count_from_composite(o, foo::message(1, 9));
   SCHIR_ASSERT(o.count == 9);
+
+  o.count = 4;
+  o.inner.value = 5;
+  foo::set_count_in_loop(o);
+  SCHIR_ASSERT(o.count == 5);
 }
