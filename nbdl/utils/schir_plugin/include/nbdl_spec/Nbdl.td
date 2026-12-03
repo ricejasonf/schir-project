@@ -1059,6 +1059,20 @@ def Nbdl_UnwrapOp : Nbdl_Op<"unwrap"> {
   let results = (outs AnyType:$result);
 }
 
+def Nbdl_CastArgOp : Nbdl_Op<"cast_arg", [Pure]> {
+  let description = [{
+    Cast an argument to the type of the parameter it binds to.
+    Neither type can be a store, and cast validity is implementation
+    defined.
+    TODO Add an interface for types to opt in to legalize a cast to
+         (or maybe from.)
+  }];
+
+  let arguments = (ins AnyType:$value);
+  let results = (outs AnyType:$result);
+  let hasVerifier = 1;
+}
+
 def Nbdl_LiftStoreOp : Nbdl_Op<"lift_store", [Pure,
     DeclareOpInterfaceMethods<InferTypeOpInterface>]> {
   let description = [{

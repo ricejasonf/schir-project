@@ -118,7 +118,7 @@ public:
   // is its contained value so lifting and unwrapping
   // are the identity in C++.
   static mlir::Value StripStoreCasts(mlir::Value V) {
-    while (isa_and_nonnull<LiftStoreOp, UnwrapOp>(V.getDefiningOp()))
+    while (isa_and_nonnull<LiftStoreOp, UnwrapOp, CastArgOp>(V.getDefiningOp()))
       V = V.getDefiningOp()->getOperand(0);
     return V;
   }
@@ -561,6 +561,7 @@ protected:
     else if (isa<CallOp>(Op))         return Visit(cast<CallOp>(Op));
     else if (isa<UnwrapOp>(Op))       return Visit(cast<UnwrapOp>(Op));
     else if (isa<LiftStoreOp>(Op))    return Visit(cast<LiftStoreOp>(Op));
+    else if (isa<CastArgOp>(Op))         return Visit(cast<CastArgOp>(Op));
     else if (isa<StoreComposeOp>(Op)) return Visit(cast<StoreComposeOp>(Op));
     else if (isa<ConstructOp>(Op))    return Visit(cast<ConstructOp>(Op));
     else if (isa<ScopeOp>(Op))
@@ -682,6 +683,10 @@ private:
 
   void Visit(LiftStoreOp) {
     // The lifted value is written at each use (see WriteExpr).
+  }
+
+  void Visit(CastArgOp) {
+    // Write the cast value at each use (see WriteExpr).
   }
 
   void Visit(StoreComposeOp Op) {
@@ -1229,7 +1234,7 @@ private:
     return llvm::all_of(Member.getInit().front(), [&](mlir::Operation& Op) {
       return &Op == Value ||
              isa<ContOp, LiteralOp, ConstexprOp, ConstOp, FuncNameOp, TagOp,
-                 LiftStoreOp, UnwrapOp>(Op);
+                 LiftStoreOp, UnwrapOp, CastArgOp>(Op);
     });
   }
 

@@ -505,6 +505,31 @@ bool nbdl_spec::isRawVariantCppType(mlir::Type T) {
   return Name.starts_with("nbdl::raw_variant<");
 }
 
+bool nbdl_spec::isValidCastArg(mlir::Type From, mlir::Type To) {
+  auto ToQT = llvm::dyn_cast<QualCppType>(To);
+  if (!ToQT)
+    return false;
+  // T -> qual_cpp<T, P>
+  if (From == ToQT.getCppType())
+    return true;
+  // qual_cpp<T, Q> -> qual_cpp<T, P> where a reference keeps the cv
+  // qualifiers of Q and a copy may drop them.
+  auto FromQT = llvm::dyn_cast<QualCppType>(From);
+  if (!FromQT || FromQT.getCppType() != ToQT.getCppType())
+    return false;
+  if (!ToQT.isReference())
+    return true;
+  return (!FromQT.getIsConst() || ToQT.getIsConst()) &&
+         (!FromQT.getIsVolatile() || ToQT.getIsVolatile());
+}
+
+llvm::LogicalResult nbdl_spec::CastArgOp::verify() {
+  if (!isValidCastArg(getValue().getType(), getResult().getType()))
+    return emitOpError("invalid cast from ") << getValue().getType()
+      << " to " << getResult().getType();
+  return mlir::success();
+}
+
 // Check that T is not a variant as an alternative of Owner.
 static llvm::LogicalResult verifyFlatAlt(
     llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,

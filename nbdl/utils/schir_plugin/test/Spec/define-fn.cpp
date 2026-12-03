@@ -54,6 +54,7 @@ struct int_sum_sink {
           add_one_expr double_add_one)
 (export-cpp context
             add_ints
+            add_three
             get_value
             add_value
             sum_foo_bar_i32
@@ -75,17 +76,22 @@ struct int_sum_sink {
 ; // Parameters are not stores, and neither are the results
 ; // of constexpr and visit.
 ; // CHECK-LABEL: func.func @"::foo::add_ints"
-; // CHECK-SAME: (%arg0: !nbdl.cpp<"int">, %arg1: !nbdl.cpp<"int">)
-; // CHECK-SAME: -> !nbdl.cpp<"int">
+; // CHECK-SAME: (%arg0: !nbdl.qual_cpp<!nbdl.cpp<"int">>,
+; // CHECK-SAME: %arg1: !nbdl.qual_cpp<!nbdl.cpp<"int">>)
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"int">>
 ; // CHECK: [[PLUS:%[0-9]+]] = "nbdl.constexpr"() <{expr = "std::plus<int>{}"}>
 ; // CHECK-SAME: () -> !nbdl.cpp<"std::plus<int>">
 ; // CHECK-NEXT: [[SUM:%[0-9]+]] = "nbdl.visit"([[PLUS]], %arg0, %arg1)
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 ; // CHECK-NEXT: "nbdl.return"([[SUM]])
-; // TODO Make param types explicit using `!cpp` once we have proper
-; //      casting on visit args.
-(define-fn add_ints ((A : 'int) (B : 'int)) -> ('int)
+(define-fn add_ints ((A : (!cpp 'int)) (B : (!cpp 'int))) -> ((!cpp 'int))
   (return (visit '|std::plus<int>{}| A B)))
+
+; // Pass plain C++ values to !cpp parameters.
+; // CHECK-LABEL: func.func @"::foo::add_three"
+; // CHECK: "nbdl.visit"({{%[0-9]+}}, %arg0, %arg1)
+(define-fn add_three ((A : 'int) (B : 'int) (C : 'int)) -> ('int)
+  (return (visit add_ints (visit add_ints A B) C)))
 
 ; // Visit a member of a parameter with a concrete C++ type.
 ; // The parameter is lifted to a store to use it as the root of a path.
@@ -342,6 +348,7 @@ struct int_sum_sink {
 
 int main() {
   SCHIR_ASSERT(foo::add_ints(3, 4) == 7);
+  SCHIR_ASSERT(foo::add_three(3, 4, 5) == 12);
   {
     int value = 0;
     foo::get_value(foo::my_struct{42}, foo::int_sink{&value});

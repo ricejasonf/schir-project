@@ -29,7 +29,7 @@ int read(counter const& C) {
 (import (nbdl spec))
 
 (export-cpp increment increment_twice get_count get_count_plus_one
-            get_value)
+            get_value increment_copy observe observe_copy observe_twice)
 
 ; // Keep the cvref qualifiers of a !cpp parameter type.
 ; // CHECK-LABEL: func.func @"::foo::increment"
@@ -70,6 +70,43 @@ int read(counter const& C) {
   (match (get (lift-store C) '.value)
     (else => (lambda (V) (return V)))))
 
+; // Pass a plain C++ value and a store to reference parameters.
+; // CHECK-LABEL: func.func @"::foo::increment_copy"
+; // CHECK: [[CAST:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, lvalue_ref>
+; // CHECK-NEXT: func.call @"::foo::increment"([[CAST]])
+; // CHECK: [[LIFTED:%[0-9]+]] = "nbdl.lift_store"(%arg0)
+; // CHECK-NEXT: [[ALT:%[0-9]+]] = "nbdl.unwrap"([[LIFTED]])
+; // CHECK-SAME: -> !nbdl.cpp<"foo::counter">
+; // CHECK-NEXT: [[STORE_CAST:%[0-9]+]] = "nbdl.cast_arg"([[ALT]])
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, lvalue_ref>
+; // CHECK-NEXT: func.call @"::foo::increment"([[STORE_CAST]])
+(define-fn increment_copy ((C : 'foo::counter)) -> ('int)
+  (visit increment (mut! C))
+  (visit increment (mut! (lift-store C)))
+  (return (visit get_count C)))
+
+; // Pass a value without mut! to const reference and value parameters.
+; // CHECK-LABEL: func.func @"::foo::observe_twice"
+; // CHECK: [[CONST:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const>
+; // CHECK-NEXT: [[REF:%[0-9]+]] = "nbdl.cast_arg"([[CONST]])
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const, lvalue_ref>
+; // CHECK-NEXT: func.call @"::foo::observe"([[REF]])
+; // CHECK: [[CONST:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const>
+; // CHECK-NEXT: [[COPY:%[0-9]+]] = "nbdl.cast_arg"([[CONST]])
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">>
+; // CHECK-NEXT: func.call @"::foo::observe_copy"([[COPY]])
+(define-fn observe ((C : (!cpp "foo::counter const&"))) -> ()
+  (return))
+(define-fn observe_copy ((C : (!cpp "foo::counter"))) -> ()
+  (return))
+(define-fn observe_twice ((C : 'foo::counter)) -> ()
+  (visit observe C)
+  (visit observe_copy C)
+  (return))
+
 (write-nbdl-module (finalize-module))
 }
 }  // namespace foo
@@ -88,4 +125,7 @@ int main() {
   SCHIR_ASSERT(foo::get_count(C) == 3);
   SCHIR_ASSERT(foo::get_count_plus_one(C) == 4);
   SCHIR_ASSERT(foo::get_value(C) == 3);
+  SCHIR_ASSERT(foo::increment_copy(C) == 5);
+  SCHIR_ASSERT(C.value == 3);
+  foo::observe_twice(C);
 }

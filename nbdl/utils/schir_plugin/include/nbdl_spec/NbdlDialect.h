@@ -176,6 +176,10 @@ ReturnClosureOp getReturnClosure(mlir::Value V);
 // Return true if T is a !nbdl.cpp of a ::nbdl::raw_variant.
 bool isRawVariantCppType(mlir::Type T);
 
+// Return true if a CastArgOp can cast an argument of type From to a
+// parameter of type To.
+bool isValidCastArg(mlir::Type From, mlir::Type To);
+
 // Get the type of the store that lifts a value of type T.
 StoreType getLiftedStoreType(mlir::Type T);
 

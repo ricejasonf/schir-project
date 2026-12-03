@@ -569,6 +569,9 @@ bool hasBaseCase(mlir::Block& Block, nbdl_spec::DefineMatchFnOp Fn) {
 constexpr llvm::StringLiteral InvalidRecursionAttrName =
   "nbdl.invalid_recursion";
 
+// Mark a visit whose argument error is already emitted.
+constexpr llvm::StringLiteral InvalidArgsAttrName = "nbdl.invalid_args";
+
 constexpr auto isCppWriteable = [](mlir::Value V) -> bool {
   mlir::Type T = V.getType();
   return isa<nbdl_spec::MemberNameType, nbdl_spec::FuncNameType>(T) ||
@@ -686,13 +689,17 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
 
     // Check that the types are equal or map to a placeholder.
     assert(MappedArgTypes.size() == Args.size());
+    if (Op->hasAttr(InvalidArgsAttrName))
+      return Rewriter.notifyMatchFailure(Op, "invalid visit arguments");
     for (auto [I, ArgT, ParamT] : llvm::enumerate(MappedArgTypes, ParamTs)) {
-      if (!isValidMapping(ArgT, ParamT)) {
-        std::string Msg = ("Invalid visit mapping for argument " +
-                           llvm::Twine(I)).str();
-        Op.emitError(Msg);
-        return llvm::failure();
-      }
+      if (isValidMapping(ArgT, ParamT))
+        continue;
+      Op.emitError("Invalid visit mapping for argument ") << I;
+      // Mark the visit so the error is emitted once.
+      Rewriter.modifyOpInPlace(Op, [&] {
+        Op->setAttr(InvalidArgsAttrName, Rewriter.getUnitAttr());
+      });
+      return llvm::success();
     }
 
     if (!IsCppToMlir)
@@ -717,7 +724,21 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     // {mlir} -> store<{mlir}>
     if (!isa<nbdl_spec::StoreType>(ArgT) && getSingleAltT(ParamT) == ArgT)
       return true;
-    return false;
+    // Unwrap a store argument before checking the cast.
+    if (isa<nbdl_spec::StoreType>(ArgT))
+      ArgT = getSingleAltT(ArgT);
+    return ArgT && nbdl_spec::isValidCastArg(ArgT, ParamT);
+  }
+
+  // Get the const type of an argument of type T or null if T has none.
+  static mlir::Type getConstArgT(mlir::Type T) {
+    if (auto CppT = dyn_cast<nbdl_spec::CppType>(T))
+      return nbdl_spec::QualCppType::get(T.getContext(), CppT,
+          /*IsConst=*/true, /*IsVolatile=*/false, nbdl_spec::RefKind::None);
+    if (auto QT = dyn_cast<nbdl_spec::QualCppType>(T))
+      return nbdl_spec::QualCppType::get(T.getContext(), QT.getCppType(),
+          /*IsConst=*/true, QT.getIsVolatile(), nbdl_spec::RefKind::None);
+    return {};
   }
 
   // Replace the tail call to a match-fn with a nbdl.loop of that
@@ -868,13 +889,25 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
       return Rewriter.notifyMatchFailure(Op, "callee result not yet inferred");
 
     llvm::SmallVector<mlir::Value, 8> CallArgs;
-    for (auto [Arg, ParamT] : llvm::zip(Op.getArgs(),
-                                        CalleeFn.getArgumentTypes())) {
+    for (auto [I, Arg, ParamT] : llvm::enumerate(Op.getArgs(),
+                                       CalleeFn.getArgumentTypes())) {
+      bool IsQualParam = isa<nbdl_spec::QualCppType>(ParamT);
+      mlir::Value CallArg = Arg;
       if (isa<nbdl_spec::StoreType>(Arg.getType()))
-        CallArgs.push_back(nbdl_spec::UnwrapOp::create(
-              Rewriter, Arg.getLoc(), ParamT, Arg));
-      else
-        CallArgs.push_back(Arg);
+        CallArg = nbdl_spec::UnwrapOp::create(Rewriter, Arg.getLoc(),
+            IsQualParam ? getSingleAltT(Arg.getType()) : ParamT, Arg);
+      if (IsQualParam) {
+        // Cast an argument without mut! to const before its parameter.
+        mlir::Type ConstT = getConstArgT(CallArg.getType());
+        if (ConstT && ConstT != CallArg.getType() &&
+            !llvm::is_contained(Op.getMutArgs(), static_cast<int32_t>(I)))
+          CallArg = nbdl_spec::CastArgOp::create(Rewriter, Op.getLoc(),
+                                                 ConstT, CallArg);
+        if (CallArg.getType() != ParamT)
+          CallArg = nbdl_spec::CastArgOp::create(Rewriter, Op.getLoc(),
+                                                 ParamT, CallArg);
+      }
+      CallArgs.push_back(CallArg);
     }
 
     mlir::func::CallOp::create(Rewriter, Op.getLoc(), CalleeFn, CallArgs);
