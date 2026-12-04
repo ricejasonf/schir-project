@@ -33,7 +33,7 @@ int read(counter const& C) {
 
 ; // Keep the cvref qualifiers of a !cpp parameter type.
 ; // CHECK-LABEL: func.func @"::foo::increment"
-; // CHECK-SAME: (%arg0: !nbdl.qual_cpp<"foo::counter &", !nbdl.cpp<"foo::counter">>)
+; // CHECK-SAME: (%arg0: !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, lvalue_ref>)
 ; // CHECK: "nbdl.visit"({{%[0-9]+}}, %arg0)
 (define-fn increment ((C : (!cpp "foo::counter&"))) -> ()
   (visit 'foo::bump (mut! C))
@@ -41,7 +41,7 @@ int read(counter const& C) {
 
 ; // Call a function with a reference parameter from a function.
 ; // CHECK-LABEL: func.call @"::foo::increment"
-; // CHECK-SAME: (!nbdl.qual_cpp<"foo::counter &", !nbdl.cpp<"foo::counter">>)
+; // CHECK-SAME: (!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, lvalue_ref>)
 (define-fn increment_twice ((C : (!cpp "foo::counter&"))) -> ()
   (visit increment (mut! C))
   (visit increment (mut! C))
@@ -49,8 +49,8 @@ int read(counter const& C) {
 
 ; // Return a !cpp result type as written.
 ; // CHECK-LABEL: func.func @"::foo::get_count"
-; // CHECK-SAME: (%arg0: !nbdl.qual_cpp<"const foo::counter &", !nbdl.cpp<"foo::counter">>)
-; // CHECK-SAME: -> !nbdl.qual_cpp<"int", !nbdl.cpp<"int">>
+; // CHECK-SAME: (%arg0: !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const, lvalue_ref>)
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"int">>
 (define-fn get_count ((C : (!cpp "foo::counter const&"))) -> ((!cpp 'int))
   (return (visit 'foo::read C)))
 

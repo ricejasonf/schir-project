@@ -39,6 +39,25 @@ using llvm::isa;
 using llvm::isa_and_nonnull;
 
 namespace {
+// Write the C++ typename of a qualified C++ type.
+void writeQualCppTypename(nbdl_spec::QualCppType QT, llvm::raw_ostream& OS) {
+  llvm::StringRef Typename = QT.getCppType().getCppTypename();
+  if (!QT.getIsConst() && !QT.getIsVolatile() && !QT.isReference()) {
+    OS << Typename;
+    return;
+  }
+  // Wrap the typename to apply the qualifiers to any type.
+  OS << "::std::type_identity_t<" << Typename << '>';
+  if (QT.getIsConst())
+    OS << " const";
+  if (QT.getIsVolatile())
+    OS << " volatile";
+  if (QT.getRefKind() == nbdl_spec::RefKind::LValue)
+    OS << '&';
+  else if (QT.getRefKind() == nbdl_spec::RefKind::RValue)
+    OS << "&&";
+}
+
 // Map nbdl types to C++ types.
 struct NbdlMappableToCpp : schir::MappableToCpp {
   using MappableToCpp::MappableToCpp;
@@ -49,6 +68,8 @@ struct NbdlMappableToCpp : schir::MappableToCpp {
     // Map a C++ type to its typename as written.
     if (auto C = dyn_cast<nbdl_spec::CppLikeType>(T))
       OS << C.getCppTypename();
+    else if (auto QT = dyn_cast<nbdl_spec::QualCppType>(T))
+      writeQualCppTypename(QT, OS);
     else if (isa<nbdl_spec::StringType>(T))
       OS << "::std::string_view";
     // Map a tag to its tag type.

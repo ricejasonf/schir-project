@@ -193,7 +193,7 @@ class LowerableTypeChecker {
     } else if (auto StructT = dyn_cast<nbdl_spec::StructType>(T)) {
       if (!checkStruct(Loc, StructT))
         HasError = true;
-    } else if (isa<nbdl_spec::CppLikeType>(T)) {
+    } else if (isa<nbdl_spec::CppLikeType, nbdl_spec::QualCppType>(T)) {
       mlir::emitError(Loc, "type requires C++ and cannot be lowered: ") << T;
       HasError = true;
     }

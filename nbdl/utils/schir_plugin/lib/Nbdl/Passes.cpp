@@ -60,14 +60,14 @@ withSchirClang(SchirClangMutex* SCM,
 }
 
 // Get the canonical spelling of a C++ typename with its cvref
-// qualifiers stripped unless StripCVRef is false.
+// qualifiers stripped and store the qualifiers in Quals if it is not null.
 std::string canonicalizeCppTypename(schir::SchirClang& SchirClang,
                                     mlir::Location L,
                                     llvm::StringRef Typename,
-                                    bool StripCVRef = true) {
+                                    schir::CVRefQualifiers* Quals = nullptr) {
   schir::SourceLocation Loc(mlir::OpaqueLoc
       ::getUnderlyingLocationOrNull<schir::SourceLocationEncoding*>(L));
-  return SchirClang.ParseType(Loc, Typename, StripCVRef);
+  return SchirClang.ParseType(Loc, Typename, Quals);
 }
 
 // Get the SchirClang source location of L.
@@ -2589,18 +2589,20 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
       mlir::Type NewT;
       auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
         [&](schir::SchirClang& SchirClang) {
-          auto Parse = [&](bool StripCVRef) {
-            return canonicalizeCppTypename(SchirClang, CurOp->getLoc(),
-                                           Typename, StripCVRef);
-          };
-          auto CppT = nbdl_spec::CppType::get(Ctx, Parse(/*StripCVRef=*/true));
+          schir::CVRefQualifiers Quals;
+          auto CppT = nbdl_spec::CppType::get(Ctx,
+              canonicalizeCppTypename(SchirClang, CurOp->getLoc(), Typename,
+                                      &Quals));
           if (SchirClang.HasError() ||
               !isa<nbdl_spec::QualCppAliasType>(T)) {
             NewT = CppT;
             return;
           }
-          NewT = nbdl_spec::QualCppType::get(Ctx, Parse(/*StripCVRef=*/false),
-                                            CppT);
+          auto Ref = Quals.IsLValueRef ? nbdl_spec::RefKind::LValue
+                   : Quals.IsRValueRef ? nbdl_spec::RefKind::RValue
+                   : nbdl_spec::RefKind::None;
+          NewT = nbdl_spec::QualCppType::get(Ctx, CppT, Quals.IsConst,
+                                            Quals.IsVolatile, Ref);
         });
       if (llvm::failed(SCResult)) {
         CurOp->emitError("clang type parsing failed for C++ typename: ")

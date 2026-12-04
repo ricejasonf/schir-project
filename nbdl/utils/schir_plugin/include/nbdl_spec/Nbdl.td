@@ -108,18 +108,28 @@ def Nbdl_QualCppAlias : TypeDef<Nbdl_Dialect, "QualCppAlias", [Nbdl_CppLike]> {
   let assemblyFormat = "`<` $cpp_typename `>`";
 }
 
-def Nbdl_QualCpp : TypeDef<Nbdl_Dialect, "QualCpp", [Nbdl_CppLike]> {
+def Nbdl_QualCpp : TypeDef<Nbdl_Dialect, "QualCpp", []> {
   let mnemonic = "qual_cpp";
   let description = [{
-    Represent a canonical C++ typename that keeps its cvref qualifiers
-    (e.g. a reference parameter of a function) along with the
-    !nbdl.cpp type of that typename with them stripped. It is never an
-    alternative of a store. Lifting a value of this type to a store
-    gives a store of the unqualified type.
+    Represent a canonical C++ type that keeps its cvref qualifiers
+    (e.g. a reference parameter of a function) as the !nbdl.cpp type
+    with them stripped and the qualifiers as parameters. Each qualifier
+    is an optional keyword: `const`, `volatile`, and `lvalue_ref` or
+    `rvalue_ref`. It is never an alternative of a store. Lifting a
+    value of this type to a store gives a store of the unqualified type.
+
+    Example (`foo::counter const&`):
+
+      !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const, lvalue_ref>
   }];
-  let parameters = (ins StringRefParameter<>:$cpp_typename,
-                        "CppType":$cpp_type);
-  let assemblyFormat = "`<` $cpp_typename `,` qualified($cpp_type) `>`";
+  let parameters = (ins "CppType":$cpp_type,
+                        "bool":$is_const,
+                        "bool":$is_volatile,
+                        "RefKind":$ref_kind);
+  let hasCustomAssemblyFormat = 1;
+  let extraClassDeclaration = [{
+    bool isReference() const { return getRefKind() != RefKind::None; }
+  }];
 }
 
 def Nbdl_Store : TypeDef<Nbdl_Dialect, "Store", []> {
@@ -945,7 +955,7 @@ def Nbdl_ConsumerOp : Nbdl_Op<"consumer", []> {
 def Nbdl_ConstOp : Nbdl_Op<"const", [
     DeclareOpInterfaceMethods<Nbdl_MatchLike>]> {
   let description = [{
-    Cast an object to const likely using std::as_const.
+    Cast an object to const likely using std::forward_like<int const&>.
 
     Notes:
     We don't modify the type in IR land but rely on C++

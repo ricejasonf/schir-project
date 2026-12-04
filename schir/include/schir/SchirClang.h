@@ -12,6 +12,14 @@
 namespace schir {
 struct SchirClangImpl;
 
+// Describe the cvref qualifiers of a C++ type.
+struct CVRefQualifiers {
+  bool IsConst = false;
+  bool IsVolatile = false;
+  bool IsLValueRef = false;
+  bool IsRValueRef = false;
+};
+
 // Provide a public interface for the SchirClang plugin hooks
 // to be used by IR Passes and Translaters.
 // (Implement in SchirClang.cpp)
@@ -45,9 +53,9 @@ public:
   bool ExprEvalBool(schir::SourceLocation Loc, llvm::StringRef Expr);
   std::string ExprType(schir::SourceLocation Loc, llvm::StringRef Expr);
   // Return the canonical spelling of TypeStr with cvref qualifiers
-  // stripped unless StripCVRef is false.
+  // stripped and store the qualifiers in Quals if it is not null.
   std::string ParseType(schir::SourceLocation Loc, llvm::StringRef TypeStr,
-                        bool StripCVRef = true);
+                        CVRefQualifiers* Quals = nullptr);
   void WriteLexer(schir::SourceLocation Loc, llvm::StringRef Str);
 };
 

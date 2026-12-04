@@ -651,7 +651,7 @@ std::string SchirClang::ExprType(schir::SourceLocation Loc,
 
 std::string SchirClang::ParseType(schir::SourceLocation Loc,
                                   llvm::StringRef TypeStr,
-                                  bool StripCVRef) {
+                                  CVRefQualifiers* Quals) {
   auto& [Parser, SchirScheme, LexerSpellings,
          _, _, _] = getImpl();
   clang::TypeResult TypeResult = ParseTypeName(Parser, SchirScheme,
@@ -662,13 +662,20 @@ std::string SchirClang::ParseType(schir::SourceLocation Loc,
     return {};
   }
 
-  clang::QualType QT = TypeResult.get().get();
+  clang::QualType QT = clang::Sema::GetTypeFromParser(TypeResult.get());
   if (QT.isNull()) {
     SetError("clang expression type failed");
     return {};
   }
 
-  return schir_clang::TypeToString(QT, StripCVRef);
+  if (Quals) {
+    clang::QualType NonRefQT = QT.getCanonicalType().getNonReferenceType();
+    Quals->IsConst = NonRefQT.isConstQualified();
+    Quals->IsVolatile = NonRefQT.isVolatileQualified();
+    Quals->IsLValueRef = QT->isLValueReferenceType();
+    Quals->IsRValueRef = QT->isRValueReferenceType();
+  }
+  return schir_clang::TypeToString(QT);
 }
 
 void SchirClang::WriteLexer(schir::SourceLocation Loc, llvm::StringRef Str) {

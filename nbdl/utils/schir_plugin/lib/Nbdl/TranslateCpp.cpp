@@ -360,7 +360,7 @@ private:
     mlir::Value V = Op.getArgs()[Index];
     if (IsConstantLike(V) || IsMutableArg(Op, Index))
       return WriteExpr(V);
-    OS << "::std::as_const(";
+    OS << "::std::forward_like<int const&>(";
     WriteExpr(V);
     OS << ")";
   }
@@ -442,7 +442,7 @@ private:
 
   void WriteExpr(ConstOp Op) {
     auto LocScope = MakeLocRAII(Op.getLoc());
-    OS << "::std::as_const(";
+    OS << "::std::forward_like<int const&>(";
     WriteExpr(Op.getArg());
     OS << ")";
   }
@@ -1352,14 +1352,8 @@ writeVisitExpr(nbdl_spec::VisitOp Op, llvm::raw_ostream& OS) {
     if (!isa<CppType, QualCppType, RawVariantType, StructType>(T) ||
         !schir::MappableToCpp::lookup(T, Typename))
       continue;
-    // Collapse the reference of a qualified C++ type to an lvalue.
-    if (isa<QualCppType>(T))
-      Writer.SetLocalVal(Writer.StripStoreCasts(Arg),
-          "::nbdl::detail::declval<::std::type_identity_t<" + Typename +
-          ">&>()");
-    else
-      Writer.SetLocalVal(Writer.StripStoreCasts(Arg),
-          "::nbdl::detail::declval<" + Typename + "&>()");
+    Writer.SetLocalVal(Writer.StripStoreCasts(Arg),
+        "::nbdl::detail::declval<" + Typename + ">()");
   }
 
   Writer.WriteVisitExpr(Op);

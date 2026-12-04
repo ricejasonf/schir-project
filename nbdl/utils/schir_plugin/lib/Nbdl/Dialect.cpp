@@ -135,6 +135,52 @@ void nbdl_spec::StructType::print(mlir::AsmPrinter& Printer) const {
   Printer << '>';
 }
 
+// Parse !nbdl.qual_cpp<!nbdl.cpp<"T">, const, volatile, lvalue_ref>
+// where each qualifier is optional.
+mlir::Type nbdl_spec::QualCppType::parse(mlir::AsmParser& Parser) {
+  CppType CppT;
+  if (Parser.parseLess() || Parser.parseType(CppT))
+    return {};
+  bool IsConst = false;
+  bool IsVolatile = false;
+  RefKind Ref = RefKind::None;
+  while (mlir::succeeded(Parser.parseOptionalComma())) {
+    llvm::SMLoc Loc = Parser.getCurrentLocation();
+    llvm::StringRef Keyword;
+    if (Parser.parseKeyword(&Keyword))
+      return {};
+    if (Keyword == "const" && !IsConst)
+      IsConst = true;
+    else if (Keyword == "volatile" && !IsVolatile)
+      IsVolatile = true;
+    else if (Keyword == "lvalue_ref" && Ref == RefKind::None)
+      Ref = RefKind::LValue;
+    else if (Keyword == "rvalue_ref" && Ref == RefKind::None)
+      Ref = RefKind::RValue;
+    else {
+      Parser.emitError(Loc, "unexpected qualifier: ") << Keyword;
+      return {};
+    }
+  }
+  if (Parser.parseGreater())
+    return {};
+  return get(Parser.getContext(), CppT, IsConst, IsVolatile, Ref);
+}
+
+void nbdl_spec::QualCppType::print(mlir::AsmPrinter& Printer) const {
+  Printer << '<';
+  Printer.printType(getCppType());
+  if (getIsConst())
+    Printer << ", const";
+  if (getIsVolatile())
+    Printer << ", volatile";
+  if (getRefKind() == RefKind::LValue)
+    Printer << ", lvalue_ref";
+  else if (getRefKind() == RefKind::RValue)
+    Printer << ", rvalue_ref";
+  Printer << '>';
+}
+
 std::string nbdl_spec::getDefinedStructCppTypename(mlir::Operation* From,
                                                    StructType T) {
   if (!T.getCpp())

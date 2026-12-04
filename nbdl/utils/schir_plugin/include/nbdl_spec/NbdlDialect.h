@@ -78,6 +78,13 @@ template <typename ConcreteType>
 class RestrictEffects
     : public mlir::OpTrait::TraitBase<ConcreteType, RestrictEffects> {};
 } // namespace OpTrait
+
+// Define the reference kind of a !nbdl.qual_cpp type.
+enum class RefKind : uint8_t {
+  None,
+  LValue,
+  RValue,
+};
 } // namespace nbdl_spec
 
 // Include the generated header files
