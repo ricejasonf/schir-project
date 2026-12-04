@@ -73,8 +73,24 @@ def Nbdl_CppLike : TypeInterface<"CppLikeType"> {
   ];
 }
 
+def Nbdl_CastArgInput : TypeInterface<"CastArgInputType"> {
+  let description = [{
+    Opt in to nbdl.cast_arg specifying legal casts from instances of
+    this type.
+  }];
+  let cppNamespace = "nbdl_spec";
+  let methods = [
+    InterfaceMethod<
+      [{Return true if a value of this type may be cast to type To.}],
+      /*ReturnType*/"bool",
+      /*MethodName*/"isLegalCastArgTo",
+      /*Args*/(ins "mlir::Type":$To)>
+  ];
+}
+
 def Nbdl_Cpp : TypeDef<Nbdl_Dialect, "Cpp",
-    [DeclareTypeInterfaceMethods<Nbdl_CppLike, ["getCppType"]>]> {
+    [DeclareTypeInterfaceMethods<Nbdl_CppLike, ["getCppType"]>,
+     DeclareTypeInterfaceMethods<Nbdl_CastArgInput>]> {
   let mnemonic = "cpp";
   let description = [{
     Represent a single C++ typename. The typename should
@@ -108,7 +124,8 @@ def Nbdl_QualCppAlias : TypeDef<Nbdl_Dialect, "QualCppAlias", [Nbdl_CppLike]> {
   let assemblyFormat = "`<` $cpp_typename `>`";
 }
 
-def Nbdl_QualCpp : TypeDef<Nbdl_Dialect, "QualCpp", []> {
+def Nbdl_QualCpp : TypeDef<Nbdl_Dialect, "QualCpp",
+    [DeclareTypeInterfaceMethods<Nbdl_CastArgInput>]> {
   let mnemonic = "qual_cpp";
   let description = [{
     Represent a canonical C++ type that keeps its cvref qualifiers
@@ -1062,10 +1079,10 @@ def Nbdl_UnwrapOp : Nbdl_Op<"unwrap"> {
 def Nbdl_CastArgOp : Nbdl_Op<"cast_arg", [Pure]> {
   let description = [{
     Cast an argument to the type of the parameter it binds to.
-    Neither type can be a store, and cast validity is implementation
-    defined.
-    TODO Add an interface for types to opt in to legalize a cast to
-         (or maybe from.)
+    Neither type can be a store. The argument type must implement
+    CastArgInput, which decides the legal result types.
+    TODO Add a CastArgResult interface for result types to opt in to
+         casts from other types.
   }];
 
   let arguments = (ins AnyType:$value);

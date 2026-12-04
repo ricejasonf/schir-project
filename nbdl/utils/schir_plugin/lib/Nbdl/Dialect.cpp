@@ -506,21 +506,26 @@ bool nbdl_spec::isRawVariantCppType(mlir::Type T) {
 }
 
 bool nbdl_spec::isValidCastArg(mlir::Type From, mlir::Type To) {
+  auto FromT = llvm::dyn_cast<CastArgInputType>(From);
+  return FromT && FromT.isLegalCastArgTo(To);
+}
+
+// Allow T -> qual_cpp<T, P>.
+bool nbdl_spec::CppType::isLegalCastArgTo(mlir::Type To) const {
   auto ToQT = llvm::dyn_cast<QualCppType>(To);
-  if (!ToQT)
-    return false;
-  // T -> qual_cpp<T, P>
-  if (From == ToQT.getCppType())
-    return true;
-  // qual_cpp<T, Q> -> qual_cpp<T, P> where a reference keeps the cv
-  // qualifiers of Q and a copy may drop them.
-  auto FromQT = llvm::dyn_cast<QualCppType>(From);
-  if (!FromQT || FromQT.getCppType() != ToQT.getCppType())
+  return ToQT && ToQT.getCppType() == *this;
+}
+
+// Allow qual_cpp<T, Q> -> qual_cpp<T, P> where a reference keeps the cv
+// qualifiers of Q and a copy may drop them.
+bool nbdl_spec::QualCppType::isLegalCastArgTo(mlir::Type To) const {
+  auto ToQT = llvm::dyn_cast<QualCppType>(To);
+  if (!ToQT || ToQT.getCppType() != getCppType())
     return false;
   if (!ToQT.isReference())
     return true;
-  return (!FromQT.getIsConst() || ToQT.getIsConst()) &&
-         (!FromQT.getIsVolatile() || ToQT.getIsVolatile());
+  return (!getIsConst() || ToQT.getIsConst()) &&
+         (!getIsVolatile() || ToQT.getIsVolatile());
 }
 
 llvm::LogicalResult nbdl_spec::CastArgOp::verify() {
