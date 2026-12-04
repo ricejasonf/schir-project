@@ -76,9 +76,9 @@ struct int_sum_sink {
 ; // Parameters are not stores, and neither are the results
 ; // of constexpr and visit.
 ; // CHECK-LABEL: func.func @"::foo::add_ints"
-; // CHECK-SAME: (%arg0: !nbdl.qual_cpp<!nbdl.cpp<"int">>,
-; // CHECK-SAME: %arg1: !nbdl.qual_cpp<!nbdl.cpp<"int">>)
-; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"int">>
+; // CHECK-SAME: (%arg0: !nbdl.qual<!nbdl.cpp<"int">>,
+; // CHECK-SAME: %arg1: !nbdl.qual<!nbdl.cpp<"int">>)
+; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"int">>
 ; // CHECK: [[PLUS:%[0-9]+]] = "nbdl.constexpr"() <{expr = "std::plus<int>{}"}>
 ; // CHECK-SAME: () -> !nbdl.cpp<"std::plus<int>">
 ; // CHECK-NEXT: [[SUM:%[0-9]+]] = "nbdl.visit"([[PLUS]], %arg0, %arg1)

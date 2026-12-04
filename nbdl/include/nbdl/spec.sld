@@ -50,6 +50,8 @@
       (load-builtin "nbdl_spec_qual_cpp_alias_type"))
     (define nbdl_spec_struct_type
       (load-builtin "nbdl_spec_struct_type"))
+    (define nbdl_spec_qual_struct_type
+      (load-builtin "nbdl_spec_qual_struct_type"))
     (define nbdl_spec_struct_member_types
       (load-builtin "nbdl_spec_struct_member_types"))
     (define verify-recursive-visits
@@ -58,6 +60,8 @@
       (load-builtin "nbdl_spec_tag_type"))
     (define tag-type?
       (load-builtin "nbdl_spec_is_tag_type"))
+    (define struct-type?
+      (load-builtin "nbdl_spec_is_struct_type"))
     (define member-name-type
       (load-builtin "nbdl_spec_member_name_type"))
     (define func-name-type
@@ -68,10 +72,31 @@
       (load-builtin "nbdl_spec_is_member_name"))
 
     ;; Create a !nbdl.qual_cpp_alias type with a C++ typename to
-    ;; be canonicalized as !nbdl.qual_cpp keeping cvref qualifiers.
+    ;; be canonicalized as !nbdl.qual keeping cvref qualifiers.
     ;; Use this for `define-fn` parameters.
     (define (!cpp Typename)
       (nbdl_spec_qual_cpp_alias_type Typename))
+
+    ;; Create a !nbdl.qual type of an lvalue reference to
+    ;; a named-struct or !nbdl.struct type.
+    (define-syntax &
+      (syntax-rules ()
+        ((& T) (%qual-struct (syntax-source-loc T) T 'lvalue_ref))))
+
+    ;; Create a !nbdl.qual type of a const lvalue reference to
+    ;; a named-struct or !nbdl.struct type.
+    (define-syntax const&
+      (syntax-rules ()
+        ((const& T)
+         (%qual-struct (syntax-source-loc T) T 'const 'lvalue_ref))))
+
+    ;; Create a !nbdl.qual type of a named-struct or !nbdl.struct type
+    ;; with qualifier symbols, raising errors at Loc.
+    (define (%qual-struct Loc T . Quals)
+      (define StructT (%cpp-or-type T Loc))
+      (if (struct-type? StructT)
+        (apply nbdl_spec_qual_struct_type StructT Quals)
+        (error-with-loc Loc "expecting a !nbdl.struct type: {}" T)))
 
     ;; Lift a string-like or named-struct to its type
     ;; or return the mlir type as is.
@@ -2136,6 +2161,8 @@
     type
     type->cpp
     !cpp
+    &
+    const&
     !variant
     !nbdl.unknown
     !auto

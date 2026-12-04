@@ -79,7 +79,7 @@ class RestrictEffects
     : public mlir::OpTrait::TraitBase<ConcreteType, RestrictEffects> {};
 } // namespace OpTrait
 
-// Define the reference kind of a !nbdl.qual_cpp type.
+// Define the reference kind of a !nbdl.qual type.
 enum class RefKind : uint8_t {
   None,
   LValue,

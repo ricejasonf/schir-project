@@ -39,12 +39,15 @@ using llvm::isa;
 using llvm::isa_and_nonnull;
 
 namespace {
-// Write the C++ typename of a qualified C++ type.
-void writeQualCppTypename(nbdl_spec::QualCppType QT, llvm::raw_ostream& OS) {
-  llvm::StringRef Typename = QT.getCppType().getCppTypename();
+// Write the C++ typename of a qualified type or return false if its
+// unqualified type does not map to C++.
+bool writeQualCppTypename(nbdl_spec::QualType QT, llvm::raw_ostream& OS) {
+  llvm::SmallString<64> Typename;
+  if (!schir::MappableToCpp::lookup(QT.getUnqualifiedType(), Typename))
+    return false;
   if (!QT.getIsConst() && !QT.getIsVolatile() && !QT.isReference()) {
     OS << Typename;
-    return;
+    return true;
   }
   // Wrap the typename to apply the qualifiers to any type.
   OS << "::std::type_identity_t<" << Typename << '>';
@@ -56,6 +59,7 @@ void writeQualCppTypename(nbdl_spec::QualCppType QT, llvm::raw_ostream& OS) {
     OS << '&';
   else if (QT.getRefKind() == nbdl_spec::RefKind::RValue)
     OS << "&&";
+  return true;
 }
 
 // Map nbdl types to C++ types.
@@ -68,8 +72,8 @@ struct NbdlMappableToCpp : schir::MappableToCpp {
     // Map a C++ type to its typename as written.
     if (auto C = dyn_cast<nbdl_spec::CppLikeType>(T))
       OS << C.getCppTypename();
-    else if (auto QT = dyn_cast<nbdl_spec::QualCppType>(T))
-      writeQualCppTypename(QT, OS);
+    else if (auto QT = dyn_cast<nbdl_spec::QualType>(T))
+      return writeQualCppTypename(QT, OS);
     else if (isa<nbdl_spec::StringType>(T))
       OS << "::std::string_view";
     // Map a tag to its tag type.
@@ -527,6 +531,37 @@ void nbdl_spec_qual_cpp_alias_type(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateAny<mlir::Type>(Result));
 }
 
+// Create a !nbdl.qual type from a !nbdl.struct type and
+// qualifier symbols: const, volatile, and lvalue_ref or rvalue_ref.
+// (qual-struct-type type qualifier ...)
+void nbdl_spec_qual_struct_type(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.empty())
+    return C.RaiseError("invalid arity");
+  auto StructT = dyn_cast_or_null<nbdl_spec::StructType>(
+      schir::any_cast<mlir::Type>(Args[0]));
+  if (!StructT)
+    return C.RaiseError("expecting a !nbdl.struct type: {}", Args[0]);
+  bool IsConst = false;
+  bool IsVolatile = false;
+  nbdl_spec::RefKind Ref = nbdl_spec::RefKind::None;
+  for (schir::Value Arg : Args.drop_front()) {
+    llvm::StringRef Qual = Arg.getStringRef();
+    if (Qual == "const" && !IsConst)
+      IsConst = true;
+    else if (Qual == "volatile" && !IsVolatile)
+      IsVolatile = true;
+    else if (Qual == "lvalue_ref" && Ref == nbdl_spec::RefKind::None)
+      Ref = nbdl_spec::RefKind::LValue;
+    else if (Qual == "rvalue_ref" && Ref == nbdl_spec::RefKind::None)
+      Ref = nbdl_spec::RefKind::RValue;
+    else
+      return C.RaiseError("unexpected qualifier: {}", Arg);
+  }
+  mlir::Type Result = nbdl_spec::QualType::get(
+      C.MLIRContext.get(), StructT, IsConst, IsVolatile, Ref);
+  C.Cont(C.CreateAny<mlir::Type>(Result));
+}
+
 // Create the !nbdl.struct type of a nbdl.define_struct
 // or nbdl.define_alias.
 // (struct-type op)
@@ -561,6 +596,14 @@ void nbdl_spec_is_tag_type(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(schir::Bool(T && isa<nbdl_spec::TagType>(T)));
 }
 
+// Return true if the object is a !nbdl.struct type.
+void nbdl_spec_is_struct_type(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() != 1)
+    return C.RaiseError("invalid arity");
+  mlir::Type T = schir::any_cast<mlir::Type>(Args.front());
+  C.Cont(schir::Bool(T && isa<nbdl_spec::StructType>(T)));
+}
+
 // Create a !nbdl.store<alts...> from an arbitrary set of mlir.types.
 void nbdl_spec_create_store_type(schir::Context& C, schir::ValueRefs Args) {
   mlir::MLIRContext* Ctx = C.MLIRContext.get();
@@ -570,9 +613,9 @@ void nbdl_spec_create_store_type(schir::Context& C, schir::ValueRefs Args) {
     auto Type = schir::any_cast<mlir::Type>(Arg);
     if (!Type)
       return C.RaiseError("expecting a mlir.type: {}", Arg);
-    if (llvm::isa<nbdl_spec::QualCppAliasType, nbdl_spec::QualCppType>(Type))
+    if (llvm::isa<nbdl_spec::QualCppAliasType, nbdl_spec::QualType>(Type))
       return C.RaiseError(
-          "a qualified C++ type cannot be an alternative of a store: {}", Arg);
+          "a qualified type cannot be an alternative of a store: {}", Arg);
     HasPlaceholder |= schir_common::isPlaceholder(Type) ||
                       nbdl_spec::isRawVariantCppType(Type);
     if (auto RVT = llvm::dyn_cast<nbdl_spec::RawVariantType>(Type))

@@ -1354,7 +1354,7 @@ writeVisitExpr(nbdl_spec::VisitOp Op, llvm::raw_ostream& OS) {
     if (auto ST = dyn_cast<StoreType>(T); ST && ST.getAlts().size() == 1)
       T = ST.getAlts().front().getValue();
     llvm::SmallString<64> Typename;
-    if (!isa<CppType, QualCppType, RawVariantType, StructType>(T) ||
+    if (!isa<CppType, QualType, RawVariantType, StructType>(T) ||
         !schir::MappableToCpp::lookup(T, Typename))
       continue;
     Writer.SetLocalVal(Writer.StripStoreCasts(Arg),

@@ -115,7 +115,7 @@ def Nbdl_QualCppAlias : TypeDef<Nbdl_Dialect, "QualCppAlias", [Nbdl_CppLike]> {
   let mnemonic = "qual_cpp_alias";
   let description = [{
     Represent a C++ typename as it is written including its cvref
-    qualifiers. The flatten pass replaces it with the !nbdl.qual_cpp
+    qualifiers. The flatten pass replaces it with the !nbdl.qual
     type of its canonical typename. It is never an alternative of a
     store. Lifting a value of this type to a store gives a store of
     the !nbdl.cpp_alias of the same typename.
@@ -124,28 +124,32 @@ def Nbdl_QualCppAlias : TypeDef<Nbdl_Dialect, "QualCppAlias", [Nbdl_CppLike]> {
   let assemblyFormat = "`<` $cpp_typename `>`";
 }
 
-def Nbdl_QualCpp : TypeDef<Nbdl_Dialect, "QualCpp",
+def Nbdl_Qual : TypeDef<Nbdl_Dialect, "Qual",
     [DeclareTypeInterfaceMethods<Nbdl_CastArgInput>]> {
-  let mnemonic = "qual_cpp";
+  let mnemonic = "qual";
   let description = [{
-    Represent a canonical C++ type that keeps its cvref qualifiers
-    (e.g. a reference parameter of a function) as the !nbdl.cpp type
-    with them stripped and the qualifiers as parameters. Each qualifier
-    is an optional keyword: `const`, `volatile`, and `lvalue_ref` or
-    `rvalue_ref`. It is never an alternative of a store. Lifting a
-    value of this type to a store gives a store of the unqualified type.
+    Represent a type with added cvref qualifiers.
+    Currently only !nbdl.cpp or !nbdl.struct types are supported.
 
-    Example (`foo::counter const&`):
-
-      !nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const, lvalue_ref>
+    Examples:
+      !nbdl.qual<!nbdl.struct<@tally>, lvalue_ref>
+      !nbdl.qual<!nbdl.cpp<"foo::counter">, const, lvalue_ref>
   }];
-  let parameters = (ins "CppType":$cpp_type,
+  let parameters = (ins "mlir::Type":$unqualified_type,
                         "bool":$is_const,
                         "bool":$is_volatile,
                         "RefKind":$ref_kind);
   let hasCustomAssemblyFormat = 1;
+  let genVerifyDecl = 1;
   let extraClassDeclaration = [{
     bool isReference() const { return getRefKind() != RefKind::None; }
+
+    // Get the same unqualified type with other qualifiers.
+    QualType withQualifiers(bool IsConst, bool IsVolatile,
+                            RefKind Ref) const {
+      return get(getContext(), getUnqualifiedType(), IsConst, IsVolatile,
+                 Ref);
+    }
   }];
 }
 
@@ -1097,7 +1101,7 @@ def Nbdl_LiftStoreOp : Nbdl_Op<"lift_store", [Pure,
     Lift a value of any type that is not a store to a store
     with that type as its single alternative.
     A !nbdl.raw_variant lifts to a store with its types as
-    the alternatives. A qualified C++ type lifts to a store of its
+    the alternatives. A qualified type lifts to a store of its
     unqualified type.
     This is the inverse of UnwrapOp and enables use of the
     value with Nbdl operations.

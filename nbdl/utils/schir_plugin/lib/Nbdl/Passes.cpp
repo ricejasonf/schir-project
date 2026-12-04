@@ -244,10 +244,10 @@ mlir::Type getSingleAlt(mlir::Value V) {
 // Get the C++ typename of a C++ type, a struct with a C++ definition,
 // a raw variant that maps to C++, or a store with a single alternative
 // of any of these, looking up structs in the module of From.
-// Use the unqualified type of a qualified C++ type.
+// Use the unqualified type of a qualified type.
 std::string getCppTypenameT(mlir::Type T, mlir::Operation* From) {
-  if (auto QT = dyn_cast<nbdl_spec::QualCppType>(T))
-    T = QT.getCppType();
+  if (auto QT = dyn_cast<nbdl_spec::QualType>(T))
+    T = QT.getUnqualifiedType();
   if (auto ST = dyn_cast<nbdl_spec::StoreType>(T))
     T = getSingleAltT(ST);
   if (auto CT = dyn_cast_or_null<nbdl_spec::CppType>(T))
@@ -730,18 +730,14 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     return ArgT && nbdl_spec::isValidCastArg(ArgT, ParamT);
   }
 
-  // Get the const type of an argument of type T passed to a parameter
-  // of type ParamT or null if T has none.
-  static mlir::Type getConstArgT(mlir::Type T, nbdl_spec::QualCppType ParamT) {
-    if (isa<nbdl_spec::StructType>(T))
-      return nbdl_spec::QualCppType::get(T.getContext(), ParamT.getCppType(),
+  // Get the const type of an argument of type T or null if T has none.
+  static mlir::Type getConstArgT(mlir::Type T) {
+    if (isa<nbdl_spec::CppType, nbdl_spec::StructType>(T))
+      return nbdl_spec::QualType::get(T.getContext(), T,
           /*IsConst=*/true, /*IsVolatile=*/false, nbdl_spec::RefKind::None);
-    if (auto CppT = dyn_cast<nbdl_spec::CppType>(T))
-      return nbdl_spec::QualCppType::get(T.getContext(), CppT,
-          /*IsConst=*/true, /*IsVolatile=*/false, nbdl_spec::RefKind::None);
-    if (auto QT = dyn_cast<nbdl_spec::QualCppType>(T))
-      return nbdl_spec::QualCppType::get(T.getContext(), QT.getCppType(),
-          /*IsConst=*/true, QT.getIsVolatile(), nbdl_spec::RefKind::None);
+    if (auto QT = dyn_cast<nbdl_spec::QualType>(T))
+      return QT.withQualifiers(/*IsConst=*/true, QT.getIsVolatile(),
+                               nbdl_spec::RefKind::None);
     return {};
   }
 
@@ -895,14 +891,14 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     llvm::SmallVector<mlir::Value, 8> CallArgs;
     for (auto [I, Arg, ParamT] : llvm::enumerate(Op.getArgs(),
                                        CalleeFn.getArgumentTypes())) {
-      auto QualParamT = dyn_cast<nbdl_spec::QualCppType>(ParamT);
+      bool IsQualParam = isa<nbdl_spec::QualType>(ParamT);
       mlir::Value CallArg = Arg;
       if (isa<nbdl_spec::StoreType>(Arg.getType()))
         CallArg = nbdl_spec::UnwrapOp::create(Rewriter, Arg.getLoc(),
-            QualParamT ? getSingleAltT(Arg.getType()) : ParamT, Arg);
-      if (QualParamT) {
+            IsQualParam ? getSingleAltT(Arg.getType()) : ParamT, Arg);
+      if (IsQualParam) {
         // Cast an argument without mut! to const before its parameter.
-        mlir::Type ConstT = getConstArgT(CallArg.getType(), QualParamT);
+        mlir::Type ConstT = getConstArgT(CallArg.getType());
         if (ConstT && ConstT != CallArg.getType() &&
             !llvm::is_contained(Op.getMutArgs(), static_cast<int32_t>(I)))
           CallArg = nbdl_spec::CastArgOp::create(Rewriter, Op.getLoc(),
@@ -970,9 +966,9 @@ struct InferVisitResultType : OpRewriteSchirClang<nbdl_spec::VisitOp> {
       llvm::ArrayRef<mlir::Type> ResultTs = F.getResultTypes();
       if (ResultTs.size() == 1 && !needsResolveT(ResultTs.front())) {
         NewT = ResultTs.front();
-        // Use the unqualified type of a qualified C++ result.
-        if (auto QT = dyn_cast<nbdl_spec::QualCppType>(NewT))
-          NewT = QT.getCppType();
+        // Use the unqualified type of a qualified result.
+        if (auto QT = dyn_cast<nbdl_spec::QualType>(NewT))
+          NewT = QT.getUnqualifiedType();
       }
     } else if (llvm::all_of(Op.getArgs(), isCppWriteable)) {
       // All arguments are writeable as C++.
@@ -1129,8 +1125,8 @@ struct InferLiftStoreType : OpRewriteSchirClang<nbdl_spec::LiftStoreOp> {
       return Rewriter.notifyMatchFailure(Op, "value type not resolved");
 
     mlir::Type CppT = ValueT;
-    if (auto QT = dyn_cast<nbdl_spec::QualCppType>(ValueT))
-      CppT = QT.getCppType();
+    if (auto QT = dyn_cast<nbdl_spec::QualType>(ValueT))
+      CppT = QT.getUnqualifiedType();
     auto NewStoreT = nbdl_spec::isRawVariantCppType(CppT)
       ? getFlatStoreType(Op, CppT)
       : nbdl_spec::getLiftedStoreType(ValueT);
@@ -2599,7 +2595,7 @@ llvm::LogicalResult resolveStorePaths(mlir::Operation* Root) {
 
 // Replace every !nbdl.cpp_alias (including nested types and attributes)
 // with the !nbdl.cpp type of its canonical typename and every
-// !nbdl.qual_cpp_alias with its !nbdl.qual_cpp type. The flatten pass
+// !nbdl.qual_cpp_alias with its !nbdl.qual type. The flatten pass
 // does this before the patterns are applied so they may compare C++ types.
 llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
                                            SchirClangMutex& SCM) {
@@ -2638,8 +2634,8 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
           auto Ref = Quals.IsLValueRef ? nbdl_spec::RefKind::LValue
                    : Quals.IsRValueRef ? nbdl_spec::RefKind::RValue
                    : nbdl_spec::RefKind::None;
-          NewT = nbdl_spec::QualCppType::get(Ctx, CppT, Quals.IsConst,
-                                            Quals.IsVolatile, Ref);
+          NewT = nbdl_spec::QualType::get(Ctx, CppT, Quals.IsConst,
+                                          Quals.IsVolatile, Ref);
         });
       if (llvm::failed(SCResult)) {
         CurOp->emitError("clang type parsing failed for C++ typename: ")

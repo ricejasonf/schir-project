@@ -135,11 +135,11 @@ void nbdl_spec::StructType::print(mlir::AsmPrinter& Printer) const {
   Printer << '>';
 }
 
-// Parse !nbdl.qual_cpp<!nbdl.cpp<"T">, const, volatile, lvalue_ref>
-// where each qualifier is optional.
-mlir::Type nbdl_spec::QualCppType::parse(mlir::AsmParser& Parser) {
-  CppType CppT;
-  if (Parser.parseLess() || Parser.parseType(CppT))
+// Parse !nbdl.qual<T, const, volatile, lvalue_ref> where each
+// qualifier is optional.
+mlir::Type nbdl_spec::QualType::parse(mlir::AsmParser& Parser) {
+  mlir::Type T;
+  if (Parser.parseLess() || Parser.parseType(T))
     return {};
   bool IsConst = false;
   bool IsVolatile = false;
@@ -164,12 +164,13 @@ mlir::Type nbdl_spec::QualCppType::parse(mlir::AsmParser& Parser) {
   }
   if (Parser.parseGreater())
     return {};
-  return get(Parser.getContext(), CppT, IsConst, IsVolatile, Ref);
+  return getChecked([&] { return Parser.emitError(Parser.getNameLoc()); },
+                    Parser.getContext(), T, IsConst, IsVolatile, Ref);
 }
 
-void nbdl_spec::QualCppType::print(mlir::AsmPrinter& Printer) const {
+void nbdl_spec::QualType::print(mlir::AsmPrinter& Printer) const {
   Printer << '<';
-  Printer.printType(getCppType());
+  Printer.printType(getUnqualifiedType());
   if (getIsConst())
     Printer << ", const";
   if (getIsVolatile())
@@ -179,6 +180,15 @@ void nbdl_spec::QualCppType::print(mlir::AsmPrinter& Printer) const {
   else if (getRefKind() == RefKind::RValue)
     Printer << ", rvalue_ref";
   Printer << '>';
+}
+
+llvm::LogicalResult nbdl_spec::QualType::verify(
+    llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,
+    mlir::Type T, bool IsConst, bool IsVolatile, RefKind Ref) {
+  if (!llvm::isa<CppType, StructType>(T))
+    return EmitError() << "expecting a !nbdl.cpp or !nbdl.struct type to "
+                          "qualify: " << T;
+  return mlir::success();
 }
 
 std::string nbdl_spec::getDefinedStructCppTypename(mlir::Operation* From,
@@ -511,28 +521,26 @@ bool nbdl_spec::isValidCastArg(mlir::Type From, mlir::Type To) {
 }
 
 bool nbdl_spec::CppType::isLegalCastArgTo(mlir::Type To) const {
-  // T -> qual_cpp<T, P>.
-  if (auto ToQT = llvm::dyn_cast<QualCppType>(To)) {
-    return ToQT.getCppType() == *this;
+  // T -> qual<T, P>
+  if (auto ToQT = llvm::dyn_cast<QualType>(To)) {
+    return ToQT.getUnqualifiedType() == *this;
   }
   return false;
 }
 
 bool nbdl_spec::StructType::isLegalCastArgTo(mlir::Type To) const {
-  // struct<::Name, cpp> -> qual_cpp<Name, P>
-  if (auto ToQT = llvm::dyn_cast<QualCppType>(To); getCpp() && ToQT) {
-    llvm::StringRef Name = getName().getValue();
-    Name.consume_front("::");
-    return Name == ToQT.getCppType().getCppTypename();
+  // S -> qual<S, P>
+  if (auto ToQT = llvm::dyn_cast<QualType>(To)) {
+    return ToQT.getUnqualifiedType() == *this;
   }
   return false;
 }
 
-bool nbdl_spec::QualCppType::isLegalCastArgTo(mlir::Type To) const {
-  // qual_cpp<T, Q> -> qual_cpp<T, P> where a reference keeps the cv
-  // qualifiers of Q and a copy may drop them.
-  if (auto ToQT = llvm::dyn_cast<QualCppType>(To);
-      ToQT && ToQT.getCppType() == getCppType()) {
+bool nbdl_spec::QualType::isLegalCastArgTo(mlir::Type To) const {
+  // qual<T, Q> -> qual<T, P> where a reference keeps the cv qualifiers
+  // of Q and a copy may drop them.
+  if (auto ToQT = llvm::dyn_cast<QualType>(To);
+      ToQT && ToQT.getUnqualifiedType() == getUnqualifiedType()) {
     if (!ToQT.isReference())
       return true;
     return (!getIsConst() || ToQT.getIsConst()) &&
@@ -558,9 +566,9 @@ static llvm::LogicalResult verifyFlatAlt(
   if (nbdl_spec::isRawVariantCppType(T))
     return EmitError() << Owner
       << " cannot have a ::nbdl::raw_variant as an alternative: " << T;
-  if (llvm::isa<nbdl_spec::QualCppAliasType, nbdl_spec::QualCppType>(T))
+  if (llvm::isa<nbdl_spec::QualCppAliasType, nbdl_spec::QualType>(T))
     return EmitError() << Owner
-      << " cannot have a qualified C++ type as an alternative: " << T;
+      << " cannot have a qualified type as an alternative: " << T;
   return llvm::success();
 }
 
@@ -604,9 +612,9 @@ mlir::Type nbdl_spec::CppType::getCppType() const {
 
 nbdl_spec::StoreType nbdl_spec::getLiftedStoreType(mlir::Type T) {
   mlir::MLIRContext* Ctx = T.getContext();
-  // Lift a qualified C++ type as its unqualified type.
-  if (auto QT = llvm::dyn_cast<QualCppType>(T))
-    T = QT.getCppType();
+  // Lift a qualified type as its unqualified type.
+  if (auto QT = llvm::dyn_cast<QualType>(T))
+    T = QT.getUnqualifiedType();
   else if (auto QAT = llvm::dyn_cast<QualCppAliasType>(T))
     T = CppAliasType::get(Ctx, QAT.getCppTypename());
   if (isRawVariantCppType(T))
