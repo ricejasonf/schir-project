@@ -43,9 +43,10 @@ struct counter {
 
 #ifdef TEST_MUT
 // expected-error@* {{nbdl inference passes failed}}
-// expected-note@+12 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const>' to '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, lvalue_ref>'}}
-// expected-note@+15 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const>' to '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, lvalue_ref>'}}
-// expected-note@+18 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const>' to '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, rvalue_ref>'}}
+// expected-note@+13 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const>' to '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, lvalue_ref>'}}
+// expected-note@+16 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const>' to '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, lvalue_ref>'}}
+// expected-note@+19 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, const>' to '!nbdl.qual_cpp<!nbdl.cpp<"foo::counter">, rvalue_ref>'}}
+// expected-note@+26 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual_cpp<!nbdl.cpp<"tally">, const>' to '!nbdl.qual_cpp<!nbdl.cpp<"tally">, lvalue_ref>'}}
 #pragma schir_scheme
 {
 (import (nbdl spec))
@@ -64,6 +65,14 @@ struct counter {
 ; // Pass a value to an rvalue reference parameter without mut!.
 (define-fn consume_const ((C : 'foo::counter)) -> ()
   (visit consume C)
+  (return))
+(export-cpp tally)
+(define-struct tally ())
+(define-fn increment_tally ((T : (!cpp "tally&"))) -> ()
+  (return))
+; // Pass a struct to a mutable reference parameter without mut!.
+(define-fn increment_struct ((T : tally)) -> ()
+  (visit increment_tally T)
   (return))
 (finalize-module)
 }

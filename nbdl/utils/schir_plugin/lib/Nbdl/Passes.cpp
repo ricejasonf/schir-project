@@ -730,8 +730,12 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     return ArgT && nbdl_spec::isValidCastArg(ArgT, ParamT);
   }
 
-  // Get the const type of an argument of type T or null if T has none.
-  static mlir::Type getConstArgT(mlir::Type T) {
+  // Get the const type of an argument of type T passed to a parameter
+  // of type ParamT or null if T has none.
+  static mlir::Type getConstArgT(mlir::Type T, nbdl_spec::QualCppType ParamT) {
+    if (isa<nbdl_spec::StructType>(T))
+      return nbdl_spec::QualCppType::get(T.getContext(), ParamT.getCppType(),
+          /*IsConst=*/true, /*IsVolatile=*/false, nbdl_spec::RefKind::None);
     if (auto CppT = dyn_cast<nbdl_spec::CppType>(T))
       return nbdl_spec::QualCppType::get(T.getContext(), CppT,
           /*IsConst=*/true, /*IsVolatile=*/false, nbdl_spec::RefKind::None);
@@ -891,14 +895,14 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     llvm::SmallVector<mlir::Value, 8> CallArgs;
     for (auto [I, Arg, ParamT] : llvm::enumerate(Op.getArgs(),
                                        CalleeFn.getArgumentTypes())) {
-      bool IsQualParam = isa<nbdl_spec::QualCppType>(ParamT);
+      auto QualParamT = dyn_cast<nbdl_spec::QualCppType>(ParamT);
       mlir::Value CallArg = Arg;
       if (isa<nbdl_spec::StoreType>(Arg.getType()))
         CallArg = nbdl_spec::UnwrapOp::create(Rewriter, Arg.getLoc(),
-            IsQualParam ? getSingleAltT(Arg.getType()) : ParamT, Arg);
-      if (IsQualParam) {
+            QualParamT ? getSingleAltT(Arg.getType()) : ParamT, Arg);
+      if (QualParamT) {
         // Cast an argument without mut! to const before its parameter.
-        mlir::Type ConstT = getConstArgT(CallArg.getType());
+        mlir::Type ConstT = getConstArgT(CallArg.getType(), QualParamT);
         if (ConstT && ConstT != CallArg.getType() &&
             !llvm::is_contained(Op.getMutArgs(), static_cast<int32_t>(I)))
           CallArg = nbdl_spec::CastArgOp::create(Rewriter, Op.getLoc(),

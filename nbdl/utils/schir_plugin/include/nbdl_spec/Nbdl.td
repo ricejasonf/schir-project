@@ -211,7 +211,8 @@ def Nbdl_FuncName : TypeDef<Nbdl_Dialect, "FuncName"> {
   let assemblyFormat = "`<` $name `>`";
 }
 
-def Nbdl_Struct : TypeDef<Nbdl_Dialect, "Struct"> {
+def Nbdl_Struct : TypeDef<Nbdl_Dialect, "Struct",
+    [DeclareTypeInterfaceMethods<Nbdl_CastArgInput>]> {
   let mnemonic = "struct";
   let description = [{
     Represent an instance of a struct defined by a DefineStructOp

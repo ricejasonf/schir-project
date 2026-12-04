@@ -29,7 +29,8 @@ int read(counter const& C) {
 (import (nbdl spec))
 
 (export-cpp increment increment_twice get_count get_count_plus_one
-            get_value increment_copy observe observe_copy observe_twice)
+            get_value increment_copy observe observe_copy observe_twice
+            tally increment_tally observe_tally read_tally tally_count)
 
 ; // Keep the cvref qualifiers of a !cpp parameter type.
 ; // CHECK-LABEL: func.func @"::foo::increment"
@@ -107,6 +108,31 @@ int read(counter const& C) {
   (visit observe_copy C)
   (return))
 
+; // Pass a struct to reference parameters of its C++ type.
+; // CHECK-LABEL: func.func @"::foo::tally_count"
+; // CHECK: [[REF:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
+; // CHECK-SAME: (!nbdl.struct<@"::foo::tally", cpp>)
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"foo::tally">, lvalue_ref>
+; // CHECK-NEXT: func.call @"::foo::increment_tally"([[REF]])
+; // CHECK: [[CONST:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"foo::tally">, const>
+; // CHECK-NEXT: [[CONST_REF:%[0-9]+]] = "nbdl.cast_arg"([[CONST]])
+; // CHECK-SAME: -> !nbdl.qual_cpp<!nbdl.cpp<"foo::tally">, const, lvalue_ref>
+; // CHECK-NEXT: func.call @"::foo::observe_tally"([[CONST_REF]])
+(define-struct tally ()
+  (member: '.counter 'foo::counter (init-args:)))
+(define-fn increment_tally ((T : (!cpp "foo::tally&"))) -> ()
+  (visit increment (mut! (get (lift-store T) '.counter)))
+  (return))
+(define-fn observe_tally ((T : (!cpp "foo::tally const&"))) -> ()
+  (return))
+(define-fn read_tally ((T : (!cpp "foo::tally const&"))) -> ('int)
+  (return (visit get_count (get (lift-store T) '.counter))))
+(define-fn tally_count ((T : tally)) -> ('int)
+  (visit increment_tally (mut! T))
+  (visit observe_tally T)
+  (return (visit read_tally T)))
+
 (write-nbdl-module (finalize-module))
 }
 }  // namespace foo
@@ -128,4 +154,9 @@ int main() {
   SCHIR_ASSERT(foo::increment_copy(C) == 5);
   SCHIR_ASSERT(C.value == 3);
   foo::observe_twice(C);
+  foo::tally T{};
+  foo::increment_tally(T);
+  SCHIR_ASSERT(T.counter.value == 1);
+  SCHIR_ASSERT(foo::tally_count(T) == 2);
+  SCHIR_ASSERT(T.counter.value == 1);
 }
