@@ -11,7 +11,9 @@
 // http://www.boost.org/LICENSE_1_0.txt)
 //
 
+#include <nbdl/spec.hpp>
 #include <schir/SCHIR_ASSERT.h>
+#include <concepts>
 #include <memory>
 #include <string>
 
@@ -23,7 +25,8 @@ namespace foo {
 
   (export-cpp
     point
-    my_context)
+    my_context
+    set_foo)
 
   (define-struct point ()
     (member: '.x 'int (init-args: 1))
@@ -47,6 +50,11 @@ namespace foo {
     (define-member Key 'int 7)
     (define-counters '.count_a '.count_b))
 
+  ; // Refer to a context by its name.
+  (define-fn set_foo ((Ctx : (& my_context)) (Value : 'int)) -> ()
+    (assign! (get (lift-store Ctx) '.foo) Value)
+    (return))
+
   (finalize-module)
 }
 }  // namespace foo
@@ -65,4 +73,9 @@ int main() {
   SCHIR_ASSERT(ctx.local_key == 7);
   SCHIR_ASSERT(ctx.count_a == 0);
   SCHIR_ASSERT(ctx.count_b == 0);
+
+  static_assert(std::same_as<decltype(foo::set_foo),
+                             void(foo::my_context&, int)>);
+  foo::set_foo(ctx, 43);
+  SCHIR_ASSERT(ctx.foo == 43);
 }

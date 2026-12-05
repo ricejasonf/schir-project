@@ -11,6 +11,7 @@
 // http://www.boost.org/LICENSE_1_0.txt)
 //
 
+#include <algorithm>
 #include <nbdl/ext/std/unordered_map.hpp>
 #include <nbdl/spec.hpp>
 #include <schir/SCHIR_ASSERT.h>
@@ -24,13 +25,6 @@ namespace foo {
 using names_map = std::unordered_map<int, std::string>;
 using int_or_text = nbdl::variant<int, std::string>;
 using call_log = std::vector<std::string>;
-
-struct app {
-  int_or_text mode;
-  names_map rooms;
-  int selected = 0;
-  call_log log;
-};
 
 struct select_room {
   int room_id;
@@ -62,9 +56,29 @@ namespace foo {
 {
   (import (nbdl spec))
 
-  (export-cpp register_listeners send_message)
+  (export-cpp app register_listeners send_message)
 
-  (declare-match-fn send_message)
+  (define-struct app ()
+    (member: '.mode 'foo::int_or_text (init-args:))
+    (member: '.rooms 'foo::names_map (init-args:))
+    (member: '.selected 'int (init-args: 0))
+    (member: '.log 'foo::call_log (init-args:)))
+
+  ; // Change the state for a message and notify its listeners.
+  (define-fn send_message ((App : (& app)) (Msg : !auto)) -> ()
+    (visit
+      (lambda (Root)
+        (match (lift-store Msg)
+          ('foo::select_room => (lambda (M)
+            (assign! (get Root '.selected) (get M '.room_id))
+            (notify Root M)))
+          ('foo::rename_room => (lambda (M) (notify Root M)))
+          ('foo::reset => (lambda (M) (notify Root M)))
+          ; // Notify a message type with no listeners.
+          ('foo::unheard => (lambda (M) (notify Root M)))
+          (else => noop)))
+      (lift-store App))
+    (return))
 
   ; // Record the name of the selected room or that it has none.
   (define-match-fn on_rename (Name Msg)
@@ -78,10 +92,15 @@ namespace foo {
   (define-match-fn on_select (Mode Msg)
     (visit 'foo::record (mut! (get (get-root Mode) '.log)) Mode))
 
-  ; // Send a second message.
+  ; // Send a second message followed by another operation.
   (define-match-fn on_reset (Root Msg)
     (visit 'foo::record (mut! (get Root '.log)) "reset")
-    (visit send_message (mut! (get-root Root)) (construct 'foo::select_room 0)))
+    (visit send_message (mut! (get-root Root)) (construct 'foo::select_room 0))
+    (visit 'foo::record (mut! (get Root '.log)) "reset done"))
+
+  ; // Record that a second listener of the same message type was called.
+  (define-match-fn on_reset_again (Root Msg)
+    (visit 'foo::record (mut! (get Root '.log)) "reset again"))
 
   ; // Register a listener on a node under a nested path key, one on the
   ; // root, and one under a match of an alternative.
@@ -89,24 +108,14 @@ namespace foo {
     (listen 'foo::rename_room (get Root '.rooms (get Root '.selected))
             on_rename)
     (listen 'foo::reset Root on_reset)
+    (listen 'foo::reset Root on_reset_again)
     (match (get Root '.mode)
       ('int => (lambda (Mode) (listen 'foo::select_room Mode on_select)))
       (else => noop)))
 
-  (define-fn register_listeners ((App : (!cpp "foo::app&"))) -> ()
+  (define-fn register_listeners ((App : (& app))) -> ()
     (visit add_listeners (lift-store App))
     (return))
-
-  (define-match-fn send_message (App Msg)
-    (match Msg
-      ('foo::select_room => (lambda (M)
-        (assign! (get App '.selected) (get M '.room_id))
-        (notify App M)))
-      ('foo::rename_room => (lambda (M) (notify App M)))
-      ('foo::reset => (lambda (M) (notify App M)))
-      ; // Notify a message type with no listeners.
-      ('foo::unheard => (lambda (M) (notify App M)))
-      (else => noop)))
 
   (finalize-module)
 }
@@ -140,12 +149,22 @@ int main() {
   SCHIR_ASSERT(App.selected == 1);
   SCHIR_ASSERT(App.log.empty());
 
-  // Send a message from a listener.
+  // Send a message from a listener that isn't in tail position, and call
+  // each listener of a message type.
   App.mode = 7;
   App.log.clear();
   foo::send_message(App, foo::reset{});
   SCHIR_ASSERT(App.selected == 0);
-  SCHIR_ASSERT((App.log == foo::call_log{"reset", "7"}));
+  {
+    // Listener order is unspecified, so find each entry.
+    auto Pos = [&](std::string_view Entry) {
+      return std::ranges::find(App.log, Entry) - App.log.begin();
+    };
+    SCHIR_ASSERT(App.log.size() == 4);
+    SCHIR_ASSERT(Pos("reset again") < 4);
+    SCHIR_ASSERT(Pos("reset") + 1 == Pos("7"));
+    SCHIR_ASSERT(Pos("7") + 1 == Pos("reset done"));
+  }
 
   // Notify a message type with no listeners.
   App.log.clear();

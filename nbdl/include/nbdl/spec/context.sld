@@ -4,14 +4,6 @@
   (import (schir base)
           (nbdl spec))
   (begin
-    ;; Denote the root of an application's state tree
-    ;; defined via define-context.
-    (define-record-type <context>
-      (make-context Struct Members)
-      context?
-      (Struct context-struct)
-      (Members context-members))
-
     ;; Denote a member of a context declared via define-member.
     (define-record-type <context-member>
       (make-context-member Key Type Store Loc)
@@ -55,22 +47,18 @@
         (lambda () (set! %current-members Saved))))
 
     ;; Define a context named Name whose body BodyProc is called
-    ;; with the init params.
+    ;; with the init params and return its named-struct.
     (define (%make-context Loc Name InitParamCount BodyProc)
-      (define Members #f)
-      (define Struct
-        (make-struct
-          Loc
-          Name
-          InitParamCount
-          (lambda Params
-            (set! Members (%run-context-body BodyProc Params))
-            (map (lambda (Member)
-                   (list (context-member-key Member)
-                         (context-member-store Member)
-                         (context-member-loc Member)))
-                 Members))))
-      (make-context Struct Members))
+      (make-struct
+        Loc
+        Name
+        InitParamCount
+        (lambda Params
+          (map (lambda (Member)
+                 (list (context-member-key Member)
+                       (context-member-store Member)
+                       (context-member-loc Member)))
+               (%run-context-body BodyProc Params)))))
 
     ;; Define a context where the formals are the constructor params.
     (define-syntax define-context
@@ -98,11 +86,5 @@
   (export
     define-context
     define-member
-    context?
-    context-struct
-    context-members
-    context-member-key
-    context-member-type
-    context-member-loc
     )
 )  ; end of (nbdl spec context)

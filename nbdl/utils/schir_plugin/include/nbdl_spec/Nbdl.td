@@ -931,8 +931,9 @@ def Nbdl_ListenOp : Nbdl_Op<"listen", [Terminator]> {
     nbdl.scope or a match that selects a node on the path of $listener
     (ie its block argument has a prefix of that path.)
 
-    The flatten pass appends the listener to the notify handler of
-    $message (see NotifyOp) and replaces the listen with a nbdl.noop.
+    The flatten pass appends the listener to the notify handler of the
+    root type of $listener and $message (see NotifyOp) and replaces the
+    listen with a nbdl.noop.
   }];
 
   let arguments = (ins TypeAttr:$message,
@@ -947,13 +948,13 @@ def Nbdl_NotifyOp : Nbdl_Op<"notify", [Terminator]> {
     It is treated as a mutation of $subject since a listener may send
     another message.
 
-    The flatten pass replaces it with a visit on the notify handler of
+    The root of $subject must have a single known type. The flatten pass
+    replaces it with a visit on the notify handler of the root type and
     the type of $message, a func.func that the pass creates with the
-    attribute `nbdl.notify_handler`. The handler takes the root and the
-    message, and it matches the path of each listener of that type from
-    the root if the root has the type of the root of the listener.
-    A handler with no listeners is erased with each call on it once
-    inference is done.
+    attribute `nbdl.notify_handler`. The handler takes the root as an
+    lvalue reference and the message, and it matches the path of each listener
+    of that pair from the root. A handler with no listeners is erased
+    with each call on it once inference is done.
   }];
 
   let arguments = (ins AnyType:$message, Nbdl_Store:$subject);

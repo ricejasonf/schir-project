@@ -49,7 +49,8 @@ inline constexpr llvm::StringLiteral ForwardDeclaredAttrName =
   "nbdl.forward_declared";
 
 // The attribute that marks a function created by the flatten pass to
-// notify the listeners of a message type. Its value is the message type.
+// notify the listeners of a message type on a root type. Its parameters
+// are the root, as an lvalue reference, and the message.
 inline constexpr llvm::StringLiteral NotifyHandlerAttrName =
   "nbdl.notify_handler";
 
@@ -131,6 +132,14 @@ struct RootedPath {
   mlir::Value Root;
   PathType Path;
 };
+
+// Get the parent of Store through the stores it is a view of or null if
+// it is not known, setting Last, if given, to the store it stops at.
+mlir::Value getParentStore(mlir::Value Store, mlir::Value* Last = nullptr);
+
+// Get the root of Store through views and parents or null if it is not
+// known, setting Last, if given, to the store it stops at.
+mlir::Value getRootStore(mlir::Value Store, mlir::Value* Last = nullptr);
 
 // Get the root and path of Store
 // or fail, emitting an error at Op if Diagnose is set.

@@ -79,6 +79,50 @@ static PathType getPath(mlir::MLIRContext* Ctx,
   return PathType::get(Ctx, Keys);
 }
 
+// Return true if Store is a root store.
+static bool isRootStore(mlir::Value Store) {
+  return isa_and_nonnull<LiftStoreOp>(Store.getDefiningOp());
+}
+
+// Get the MatchLike operation that introduces Store or null.
+static MatchLike getMatchLikeOwner(mlir::Value Store) {
+  auto Arg = dyn_cast<mlir::BlockArgument>(Store);
+  mlir::Operation* Owner = Arg ? Arg.getOwner()->getParentOp()
+                               : Store.getDefiningOp();
+  return dyn_cast_or_null<MatchLike>(Owner);
+}
+
+mlir::Value nbdl_spec::getParentStore(mlir::Value Store, mlir::Value* Last) {
+  while (MatchLike Owner = getMatchLikeOwner(Store)) {
+    if (mlir::Value Aliased = Owner.getAliasedStore(Store)) {
+      Store = Aliased;
+      continue;
+    }
+    if (mlir::Value Parent = Owner.getParentStore(Store))
+      return Parent;
+    break;
+  }
+  if (Last)
+    *Last = Store;
+  return {};
+}
+
+mlir::Value nbdl_spec::getRootStore(mlir::Value Store, mlir::Value* Last) {
+  while (!isRootStore(Store)) {
+    MatchLike Owner = getMatchLikeOwner(Store);
+    mlir::Value Next = Owner ? Owner.getAliasedStore(Store) : mlir::Value();
+    if (Owner && !Next)
+      Next = Owner.getParentStore(Store);
+    if (!Next) {
+      if (Last)
+        *Last = Store;
+      return {};
+    }
+    Store = Next;
+  }
+  return Store;
+}
+
 namespace {
 // Resolve the paths of stores for a get_path.
 class StorePathResolver {
@@ -104,7 +148,7 @@ public:
     // Collect keys from the store to the root.
     llvm::SmallVector<PendingKey, 4> Pending;
     mlir::Value V = Store;
-    while (!isRoot(V)) {
+    while (!isRootStore(V)) {
       auto Arg = dyn_cast<mlir::BlockArgument>(V);
       mlir::Operation* Owner = Arg ? Arg.getOwner()->getParentOp()
                                    : V.getDefiningOp();
@@ -172,11 +216,6 @@ public:
   }
 
 private:
-  // Return true if V is a root store.
-  static bool isRoot(mlir::Value V) {
-    return isa_and_nonnull<LiftStoreOp>(V.getDefiningOp());
-  }
-
   // Count the alternatives of the element that Match selects from
   // or return nothing if an overload is not resolved.
   static std::optional<unsigned> countMatchAlts(MatchOp Match) {

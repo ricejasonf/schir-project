@@ -2075,21 +2075,7 @@ struct ResolveGetParent : mlir::OpRewritePattern<nbdl_spec::GetParentOp> {
   llvm::LogicalResult matchAndRewrite(
       nbdl_spec::GetParentOp Op,
       mlir::PatternRewriter& Rewriter) const override {
-    mlir::Value Store = Op.getStore();
-    mlir::Operation* Owner = isa<mlir::BlockArgument>(Store)
-      ? cast<mlir::BlockArgument>(Store).getOwner()->getParentOp()
-      : Store.getDefiningOp();
-    auto MatchLike = dyn_cast_or_null<nbdl_spec::MatchLike>(Owner);
-    if (!MatchLike)
-      return Rewriter.notifyMatchFailure(Op, "store is not match-like");
-
-    // Resolve the parent of a view of a store as the parent of that store.
-    if (mlir::Value Aliased = MatchLike.getAliasedStore(Store)) {
-      Rewriter.replaceOpWithNewOp<nbdl_spec::GetParentOp>(
-          Op, Op.getType(), Aliased);
-      return llvm::success();
-    }
-    mlir::Value Parent = MatchLike.getParentStore(Store);
+    mlir::Value Parent = nbdl_spec::getParentStore(Op.getStore());
     if (!Parent)
       return Rewriter.notifyMatchFailure(Op, "parent is not known");
     Rewriter.replaceOp(Op, Parent);
@@ -2104,25 +2090,10 @@ struct ResolveGetRoot : mlir::OpRewritePattern<nbdl_spec::GetRootOp> {
   llvm::LogicalResult matchAndRewrite(
       nbdl_spec::GetRootOp Op,
       mlir::PatternRewriter& Rewriter) const override {
-    mlir::Value Store = Op.getStore();
-    if (Store.getDefiningOp<nbdl_spec::LiftStoreOp>()) {
-      Rewriter.replaceOp(Op, Store);
-      return llvm::success();
-    }
-    mlir::Operation* Owner = isa<mlir::BlockArgument>(Store)
-      ? cast<mlir::BlockArgument>(Store).getOwner()->getParentOp()
-      : Store.getDefiningOp();
-    auto MatchLike = dyn_cast_or_null<nbdl_spec::MatchLike>(Owner);
-    if (!MatchLike)
-      return Rewriter.notifyMatchFailure(Op, "store is not match-like");
-
-    // Resolve the root of a view of a store or else of its parent.
-    mlir::Value Next = MatchLike.getAliasedStore(Store);
-    if (!Next)
-      Next = MatchLike.getParentStore(Store);
-    if (!Next)
-      return Rewriter.notifyMatchFailure(Op, "parent is not known");
-    Rewriter.replaceOpWithNewOp<nbdl_spec::GetRootOp>(Op, Op.getType(), Next);
+    mlir::Value Root = nbdl_spec::getRootStore(Op.getStore());
+    if (!Root)
+      return Rewriter.notifyMatchFailure(Op, "root is not known");
+    Rewriter.replaceOp(Op, Root);
     return llvm::success();
   }
 };
@@ -2159,29 +2130,51 @@ mlir::Type getMessageType(mlir::Value Message) {
   return T;
 }
 
-// Get the notify handler of a message type in the module of From
-// or null if there is none.
+// Get the struct type of the root of a store or null if the root is not
+// a single known struct.
+nbdl_spec::StructType getRootStructType(mlir::Value Store) {
+  if (mlir::Value Root = nbdl_spec::getRootStore(Store))
+    return dyn_cast_or_null<nbdl_spec::StructType>(getSingleAlt(Root));
+  return {};
+}
+
+// Get the function type of the notify handler of a root and a message type.
+mlir::FunctionType getNotifyHandlerType(nbdl_spec::StructType RootT,
+                                        mlir::Type MessageT) {
+  mlir::MLIRContext* Ctx = RootT.getContext();
+  auto RootRefT = nbdl_spec::QualType::get(Ctx, RootT, /*IsConst=*/false,
+      /*IsVolatile=*/false, nbdl_spec::RefKind::LValue);
+  return mlir::FunctionType::get(Ctx, {RootRefT, MessageT}, {});
+}
+
+// Get the notify handler of a root type and a message type in the module
+// of From or null if there is none.
 mlir::func::FuncOp lookupNotifyHandler(mlir::Operation* From,
+                                       nbdl_spec::StructType RootT,
                                        mlir::Type MessageT) {
   auto Module = From->getParentOfType<mlir::ModuleOp>();
   if (!Module)
     return {};
-  auto Key = mlir::TypeAttr::get(MessageT);
+  mlir::FunctionType FnT = getNotifyHandlerType(RootT, MessageT);
   for (auto Fn : Module.getOps<mlir::func::FuncOp>())
-    if (Fn->getAttr(nbdl_spec::NotifyHandlerAttrName) == Key)
+    if (Fn->hasAttr(nbdl_spec::NotifyHandlerAttrName) &&
+        Fn.getFunctionType() == FnT)
       return Fn;
   return {};
 }
 
-// Get the notify handler of a message type in the module of From
-// creating one with no listeners at the location of From if there is none.
-//  func.func @nbdl_notify_handler_N(%root: !nbdl.unknown, %msg: MessageT) {
+// Get the notify handler of a root type and a message type in the module
+// of From creating one with no listeners at the location of From if there
+// is none.
+//  func.func @nbdl_notify_handler_N(%root: !nbdl.qual<RootT, lvalue_ref>,
+//                                    %msg: MessageT) {
 //    "nbdl.return"() : () -> ()
 //  }
 mlir::func::FuncOp getOrCreateNotifyHandler(mlir::Operation* From,
+                                            nbdl_spec::StructType RootT,
                                             mlir::Type MessageT,
                                             mlir::RewriterBase& Rewriter) {
-  if (mlir::func::FuncOp Fn = lookupNotifyHandler(From, MessageT))
+  if (mlir::func::FuncOp Fn = lookupNotifyHandler(From, RootT, MessageT))
     return Fn;
   auto Module = From->getParentOfType<mlir::ModuleOp>();
   // Name each handler uniquely within the translation unit.
@@ -2191,16 +2184,13 @@ mlir::func::FuncOp getOrCreateNotifyHandler(mlir::Operation* From,
     Name = ("nbdl_notify_handler_" + llvm::Twine(HandlerId++)).str();
   } while (Module.lookupSymbol(Name));
 
-  mlir::MLIRContext* Ctx = From->getContext();
   mlir::Location Loc = From->getLoc();
-  mlir::Type RootT = nbdl_spec::UnknownType::get(Ctx);
   mlir::OpBuilder::InsertionGuard Guard(Rewriter);
   Rewriter.setInsertionPointToEnd(Module.getBody());
-  auto Fn = mlir::func::FuncOp::create(Rewriter, Loc, Name,
-      Rewriter.getFunctionType({RootT, MessageT}, {}));
-  Fn->setAttr(nbdl_spec::NotifyHandlerAttrName,
-              mlir::TypeAttr::get(MessageT));
-  Rewriter.createBlock(&Fn.getBody(), {}, {RootT, MessageT}, {Loc, Loc});
+  mlir::FunctionType FnT = getNotifyHandlerType(RootT, MessageT);
+  auto Fn = mlir::func::FuncOp::create(Rewriter, Loc, Name, FnT);
+  Fn->setAttr(nbdl_spec::NotifyHandlerAttrName, Rewriter.getUnitAttr());
+  Rewriter.createBlock(&Fn.getBody(), {}, FnT.getInputs(), {Loc, Loc});
   nbdl_spec::ReturnOp::create(Rewriter, Loc, mlir::ValueRange{});
   return Fn;
 }
@@ -2237,7 +2227,7 @@ bool isInUninlinedBody(mlir::Operation* Op) {
 
 // Hold the root type, the listener path, and the handler of a listen.
 struct ListenTarget {
-  mlir::Type RootAltT;
+  nbdl_spec::StructType RootT;
   nbdl_spec::PathType Path;
   mlir::FlatSymbolRefAttr Handler;
 };
@@ -2261,11 +2251,13 @@ mlir::FailureOr<ListenTarget> resolveListenTarget(nbdl_spec::ListenOp Op,
         .attachNote(Parent->getLoc()) << "the enclosing operation is here";
     return mlir::failure();
   }
-  mlir::Type RootAltT = getSingleAlt(Listener->Root);
-  if (!RootAltT) {
-    Reason = "root type is not single";
+  auto RootT = dyn_cast_or_null<nbdl_spec::StructType>(
+      getSingleAlt(Listener->Root));
+  if (!RootT) {
+    Reason = "root is not a single struct";
     if (Diagnose)
-      Op.emitError("the root of a listener must have a single known type");
+      Op.emitError("the root of a listener must be a struct of a single "
+                   "known type");
     return mlir::failure();
   }
   auto HandlerT =
@@ -2276,11 +2268,11 @@ mlir::FailureOr<ListenTarget> resolveListenTarget(nbdl_spec::ListenOp Op,
       Op.emitError("expecting a function name as the handler of listen");
     return mlir::failure();
   }
-  return ListenTarget{RootAltT, Listener->Path, HandlerT.getName()};
+  return ListenTarget{RootT, Listener->Path, HandlerT.getName()};
 }
 
-// Append a listener to the notify handler of its message type and
-// replace the listen with a noop.
+// Append a listener to the notify handler of its root and message types
+// and replace the listen with a noop.
 struct ResolveListen : mlir::OpRewritePattern<nbdl_spec::ListenOp> {
   using mlir::OpRewritePattern<nbdl_spec::ListenOp>::OpRewritePattern;
 
@@ -2294,10 +2286,10 @@ struct ResolveListen : mlir::OpRewritePattern<nbdl_spec::ListenOp> {
     if (llvm::failed(Target))
       return Rewriter.notifyMatchFailure(Op, Reason);
 
-    mlir::func::FuncOp Handler =
-      getOrCreateNotifyHandler(Op, Op.getMessage(), Rewriter);
-    appendListener(Rewriter, Op.getLoc(), Handler, Target->RootAltT,
-                   Target->Path, Target->Handler);
+    mlir::func::FuncOp Handler = getOrCreateNotifyHandler(
+        Op, Target->RootT, Op.getMessage(), Rewriter);
+    appendListener(Rewriter, Op.getLoc(), Handler, Target->Path,
+                   Target->Handler);
     Rewriter.replaceOpWithNewOp<nbdl_spec::NoOp>(Op, Op.getListener());
     return llvm::success();
   }
@@ -2306,26 +2298,18 @@ struct ResolveListen : mlir::OpRewritePattern<nbdl_spec::ListenOp> {
   // and the message before the terminator of Handler.
   //  nbdl.scope {
   //    %root = "nbdl.lift_store"(%arg0)
-  //    "nbdl.match"(%root) ({
-  //    ^bb0(%r: !nbdl.store<RootAltT>):
-  //      %raw = "nbdl.unwrap"(%r)
-  //      %typed_root = "nbdl.lift_store"(%raw)
-  //      %path = "nbdl.tag"() : () -> !nbdl.path<...>
-  //      "nbdl.match"(%typed_root, %path) ({
-  //      ^bb0(%node: !nbdl.store):
-  //        "nbdl.visit"(@Fn, %node, %arg1)
-  //      }, {
-  //      ^bb0(%not_matched: !nbdl.store):
-  //        "nbdl.noop"(%not_matched)
-  //      })
+  //    %path = "nbdl.tag"() : () -> !nbdl.path<...>
+  //    "nbdl.match"(%root, %path) ({
+  //    ^bb0(%node: !nbdl.store):
+  //      "nbdl.visit"(@Fn, %node, %arg1)
   //    }, {
-  //    ^bb0(%other: !nbdl.store):
-  //      "nbdl.noop"(%other)
+  //    ^bb0(%not_matched: !nbdl.store):
+  //      "nbdl.noop"(%not_matched)
   //    })
   //  }
   static void appendListener(mlir::PatternRewriter& Rewriter,
                              mlir::Location Loc, mlir::func::FuncOp Handler,
-                             mlir::Type RootAltT, nbdl_spec::PathType Path,
+                             nbdl_spec::PathType Path,
                              mlir::FlatSymbolRefAttr FnName) {
     mlir::MLIRContext* Ctx = Rewriter.getContext();
     mlir::Block& Body = Handler.getBody().front();
@@ -2337,17 +2321,8 @@ struct ResolveListen : mlir::OpRewritePattern<nbdl_spec::ListenOp> {
         Rewriter, Loc, std::make_unique<mlir::Region>());
     Rewriter.createBlock(&Scope.getBody());
     mlir::Value Root = nbdl_spec::LiftStoreOp::create(Rewriter, Loc, RootArg);
-    auto Match = nbdl_spec::MatchOp::create(Rewriter, Loc, Root,
-                                            mlir::Value(), 2);
-    buildNoopElse(Rewriter, Loc, Match);
-    Rewriter.createBlock(&Match.getOverloads()[0], {},
-                         {getStoreType(Ctx, RootAltT)}, {Loc});
-    // Lift the root again to match the path from a root of a known type.
-    mlir::Value RootAlt = nbdl_spec::LiftStoreOp::create(Rewriter, Loc,
-        nbdl_spec::UnwrapOp::create(Rewriter, Loc, RootAltT,
-                                    Match.getOverloads()[0].getArgument(0)));
     mlir::Value PathKey = nbdl_spec::TagOp::create(Rewriter, Loc, Path);
-    auto PathMatch = nbdl_spec::MatchOp::create(Rewriter, Loc, RootAlt,
+    auto PathMatch = nbdl_spec::MatchOp::create(Rewriter, Loc, Root,
                                                 PathKey, 2);
     buildNoopElse(Rewriter, Loc, PathMatch);
     mlir::Block* Then = Rewriter.createBlock(&PathMatch.getOverloads()[0], {},
@@ -2370,8 +2345,9 @@ struct ResolveListen : mlir::OpRewritePattern<nbdl_spec::ListenOp> {
   }
 };
 
-// Replace a notify with a visit on the notify handler of the type of its
-// message passing the root of its subject as mutable.
+// Replace a notify with a visit on the notify handler of the type of the
+// root of its subject and the type of its message passing the root as
+// mutable.
 struct ResolveNotify : mlir::OpRewritePattern<nbdl_spec::NotifyOp> {
   using mlir::OpRewritePattern<nbdl_spec::NotifyOp>::OpRewritePattern;
 
@@ -2382,9 +2358,12 @@ struct ResolveNotify : mlir::OpRewritePattern<nbdl_spec::NotifyOp> {
     mlir::Type MessageT = getMessageType(Op.getMessage());
     if (!MessageT)
       return Rewriter.notifyMatchFailure(Op, "message type is not known");
+    nbdl_spec::StructType RootT = getRootStructType(Op.getSubject());
+    if (!RootT)
+      return Rewriter.notifyMatchFailure(Op, "root is not a single struct");
 
     mlir::func::FuncOp Handler =
-      getOrCreateNotifyHandler(Op, MessageT, Rewriter);
+      getOrCreateNotifyHandler(Op, RootT, MessageT, Rewriter);
     mlir::MLIRContext* Ctx = Op.getContext();
     mlir::Location Loc = Op.getLoc();
     mlir::Value Root = nbdl_spec::GetRootOp::create(Rewriter, Loc,
@@ -2442,7 +2421,12 @@ llvm::LogicalResult checkStoreParents(mlir::Operation* Root) {
     if (!isa<nbdl_spec::GetParentOp, nbdl_spec::GetRootOp>(Op))
       return mlir::WalkResult::advance();
     llvm::StringRef What = isa<nbdl_spec::GetParentOp>(Op) ? "parent" : "root";
+    // Diagnose the store that resolving stops at.
     mlir::Value Store = Op->getOperand(0);
+    if (isa<nbdl_spec::GetParentOp>(Op))
+      nbdl_spec::getParentStore(Store, &Store);
+    else
+      nbdl_spec::getRootStore(Store, &Store);
     auto Arg = dyn_cast<mlir::BlockArgument>(Store);
     if (auto Loop = Arg ? dyn_cast<nbdl_spec::LoopOp>(
                               Arg.getOwner()->getParentOp())
@@ -2497,6 +2481,9 @@ void diagnoseListen(nbdl_spec::ListenOp Op) {
 void diagnoseNotify(nbdl_spec::NotifyOp Op) {
   if (!getMessageType(Op.getMessage()))
     Op.emitError("expecting a message of a single known type to notify");
+  else if (!getRootStructType(Op.getSubject()))
+    Op.emitError("the root of a notify must be a struct of a single "
+                 "known type");
   else
     Op.emitError("unable to resolve notify");
 }
