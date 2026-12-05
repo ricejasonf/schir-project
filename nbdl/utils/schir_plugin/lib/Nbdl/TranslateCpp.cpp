@@ -463,9 +463,7 @@ private:
     Val = StripStoreCasts(Val);
     auto LocScope = MakeLocRAII(Val);
     if (mlir::Operation* Op = Val.getDefiningOp()) {
-      if (isa<ContextOp>(Op))
-        return VisitType(cast<ContextOp>(Op));
-      else if (isa<ConstructOp>(Op))
+      if (isa<ConstructOp>(Op))
         return VisitType(cast<ConstructOp>(Op));
       else if (isa<StoreComposeOp>(Op))
         return VisitType(cast<StoreComposeOp>(Op));
@@ -478,10 +476,6 @@ private:
       // Arguments cannot be `decltype(auto)`
       return SetErrorV("unsupported type for argument", Val);
     }
-  }
-
-  void VisitType(ContextOp Op) {
-    OS << Op.getSymName();
   }
 
   void VisitType(ConstructOp Op) {
@@ -1080,27 +1074,6 @@ private:
   }
 };
 
-class ContextWriter : public NbdlSpecWriter {
-public:
-  using NbdlSpecWriter::NbdlSpecWriter;
-
-  void VisitContext(ContextOp Op) {
-    SetLoc(Op.getLoc());
-
-    llvm::StringRef ClassName = Op.getName();
-    llvm::StringRef ImplName = Op.getImplName();
-
-    OS << "class " << ClassName << " : nbdl::context_alias<";
-    OS << ImplName;
-    OS << ", /*is_moveable=*/false> {\n"
-          "using Base = nbdl::context_alias<";
-    OS << ImplName;
-    OS << ">;\n using Base::Base;\n";
-    OS << "};\n";
-    Flush();
-  }
-};
-
 class DefineStructWriter : public NbdlSpecWriter {
 public:
   using NbdlSpecWriter::NbdlSpecWriter;
@@ -1326,12 +1299,6 @@ translate_cpp(schir::LexerWriterFnRef LexerWriter, mlir::Operation* Op,
     return std::make_tuple(std::string("only functions and structs may be"
                                        " declared"),
                 static_cast<schir::SourceLocationEncoding*>(nullptr), Op);
-  } else if (auto ContextOp = dyn_cast<nbdl_spec::ContextOp>(Op)) {
-    ContextWriter Writer(LexerWriter);
-    Writer.VisitContext(ContextOp);
-    Writer.Commit();
-    return std::make_tuple(std::move(Writer.ErrMsg),
-                           Writer.ErrLoc, Writer.Irritant);
   } else {
     return std::make_tuple(std::string("unhandled operation"),
                 static_cast<schir::SourceLocationEncoding*>(nullptr), Op);

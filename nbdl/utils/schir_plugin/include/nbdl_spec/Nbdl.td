@@ -754,21 +754,6 @@ def Nbdl_ExtractOp : Nbdl_Op<"extract", [Nbdl_RestrictEffects]> {
   let hasVerifier = 1;
 }
 
-def Nbdl_ContextOp : Nbdl_Op<"context", [Symbol]> {
-  let description = [{
-    Encapsulate a store object to serve as a root node in a state tree.
-
-    Nested objects are still accessible via `match` and `get`,
-    but the context wrapper supports the convention that the root
-    node cannot be a non-root member of a path.
-
-    An instance can be created with nbdl.construct.
-  }];
-
-  let arguments = (ins StrAttr:$sym_name, FlatSymbolRefAttr:$implName);
-  let results = (outs);
-}
-
 def Nbdl_ContOp : Nbdl_Op<"cont",
     [Terminator, HasParent<"::nbdl_spec::DefineMemberOp">]> {
   let description = [{
