@@ -1084,8 +1084,9 @@ def Nbdl_UnwrapOp : Nbdl_Op<"unwrap"> {
 def Nbdl_CastArgOp : Nbdl_Op<"cast_arg", [Pure]> {
   let description = [{
     Cast an argument to the type of the parameter it binds to.
-    Neither type can be a store. The argument type must implement
-    CastArgInput, which decides the legal result types.
+    Neither type can be a store. Any argument may be cast to a placeholder.
+    Otherwise the argument type must implement CastArgInput, which decides
+    the legal result types.
     TODO Add a CastArgResult interface for result types to opt in to
          casts from other types.
   }];

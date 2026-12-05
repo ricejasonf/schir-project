@@ -632,7 +632,8 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
 
     // Arguments should be resolved or map to an unresolved store.
     for (auto [Arg, ParamT] : llvm::zip(Args, ParamTs))
-      if (needsResolve(Arg) && !needsResolveT(ParamT))
+      if (needsResolve(Arg) &&
+          !(isa<nbdl_spec::StoreType>(ParamT) && needsResolveT(ParamT)))
         return Rewriter.notifyMatchFailure(Op, "args are not resolved");
 
     // MappedArgTypes must satisfy the first two cases.
@@ -715,6 +716,10 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
   // that it is valid for the parameter type.
   static bool isValidMapping(mlir::Type ArgT, mlir::Type ParamT) {
     if (!ArgT)
+      return false;
+    // TODO Multiple alts should be expanded before this
+    if (auto ST = dyn_cast<nbdl_spec::StoreType>(ArgT);
+        ST && ST.getAlts().size() > 1)
       return false;
     if (ArgT == ParamT || needsResolveT(ParamT))
       return true;
@@ -891,22 +896,20 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     llvm::SmallVector<mlir::Value, 8> CallArgs;
     for (auto [I, Arg, ParamT] : llvm::enumerate(Op.getArgs(),
                                        CalleeFn.getArgumentTypes())) {
-      bool IsQualParam = isa<nbdl_spec::QualType>(ParamT);
       mlir::Value CallArg = Arg;
       if (isa<nbdl_spec::StoreType>(Arg.getType()))
         CallArg = nbdl_spec::UnwrapOp::create(Rewriter, Arg.getLoc(),
-            IsQualParam ? getSingleAltT(Arg.getType()) : ParamT, Arg);
-      if (IsQualParam) {
-        // Cast an argument without mut! to const before its parameter.
-        mlir::Type ConstT = getConstArgT(CallArg.getType());
-        if (ConstT && ConstT != CallArg.getType() &&
-            !llvm::is_contained(Op.getMutArgs(), static_cast<int32_t>(I)))
-          CallArg = nbdl_spec::CastArgOp::create(Rewriter, Op.getLoc(),
-                                                 ConstT, CallArg);
-        if (CallArg.getType() != ParamT)
-          CallArg = nbdl_spec::CastArgOp::create(Rewriter, Op.getLoc(),
-                                                 ParamT, CallArg);
-      }
+            getSingleAltT(Arg.getType()), Arg);
+      // Cast an argument without mut! to const before a qualified parameter.
+      mlir::Type ConstT = getConstArgT(CallArg.getType());
+      if (isa<nbdl_spec::QualType>(ParamT) && ConstT &&
+          ConstT != CallArg.getType() &&
+          !llvm::is_contained(Op.getMutArgs(), static_cast<int32_t>(I)))
+        CallArg = nbdl_spec::CastArgOp::create(Rewriter, Op.getLoc(),
+                                               ConstT, CallArg);
+      if (CallArg.getType() != ParamT)
+        CallArg = nbdl_spec::CastArgOp::create(Rewriter, Op.getLoc(),
+                                               ParamT, CallArg);
       CallArgs.push_back(CallArg);
     }
 

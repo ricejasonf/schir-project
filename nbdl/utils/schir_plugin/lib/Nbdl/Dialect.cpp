@@ -516,6 +516,9 @@ bool nbdl_spec::isRawVariantCppType(mlir::Type T) {
 }
 
 bool nbdl_spec::isValidCastArg(mlir::Type From, mlir::Type To) {
+  // Accept any argument for a placeholder parameter.
+  if (schir_common::isPlaceholder(To))
+    return true;
   auto FromT = llvm::dyn_cast<CastArgInputType>(From);
   return FromT && FromT.isLegalCastArgTo(To);
 }

@@ -19,13 +19,19 @@
 namespace {
 namespace foo {
 
+void set_to(int& Out, auto Value) {
+  Out = Value;
+}
+
 #pragma schir_scheme
 {
 (import (nbdl spec))
 
 (export-cpp auto_param
             auto_store
-            auto_variant)
+            auto_variant
+            set_auto
+            set_five)
 
 ; // Infer the type of a raw init-arg.
 ; // CHECK-LABEL: func.func @"::foo::auto_param"
@@ -53,6 +59,20 @@ namespace foo {
                 (visit yield I)
                 (visit yield F))))))
 
+(define-fn set_auto ((Out : (!cpp "int&")) (Value : !auto)) -> ()
+  (visit 'foo::set_to (mut! Out) Value)
+  (return))
+
+; // Cast a plain value to an !auto parameter.
+; // CHECK-LABEL: func.func @"::foo::set_five"
+; // CHECK: [[VALUE:%[0-9]+]] = "nbdl.construct"
+; // CHECK: [[ARG:%[0-9]+]] = "nbdl.cast_arg"([[VALUE]])
+; // CHECK-SAME: (!nbdl.cpp<"int">) -> !nbdl.unknown
+; // CHECK-NEXT: func.call @"::foo::set_auto"(%arg0, [[ARG]])
+(define-fn set_five ((Out : (!cpp "int&"))) -> ()
+  (visit set_auto (mut! Out) (construct 'int 5))
+  (return))
+
 (write-nbdl-module (finalize-module))
 }
 }  // namespace foo
@@ -66,4 +86,8 @@ int main() {
   SCHIR_ASSERT(std::get<int>(V) == 1);
   V = foo::auto_variant(false, 1, 2.0f);
   SCHIR_ASSERT(std::get<float>(V) == 2.0f);
+
+  int Five = 0;
+  foo::set_five(Five);
+  SCHIR_ASSERT(Five == 5);
 }
