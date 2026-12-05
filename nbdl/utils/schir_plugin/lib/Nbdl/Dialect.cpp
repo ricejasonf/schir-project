@@ -102,10 +102,8 @@ nbdl_spec::FuncNameOp nbdl_spec::getFuncName(mlir::Value V) {
 
 nbdl_spec::DefineStructOp nbdl_spec::lookupStruct(mlir::Operation* From,
                                                    StructType T) {
-  auto M = From->getParentOfType<mlir::ModuleOp>();
-  if (!M)
-    return nullptr;
-  return M.lookupSymbol<DefineStructOp>(T.getName());
+  return llvm::dyn_cast_or_null<DefineStructOp>(
+      lookupStructLike(From, T).getOperation());
 }
 
 nbdl_spec::StructLike nbdl_spec::lookupStructLike(mlir::Operation* From,
@@ -113,18 +111,36 @@ nbdl_spec::StructLike nbdl_spec::lookupStructLike(mlir::Operation* From,
   auto M = From->getParentOfType<mlir::ModuleOp>();
   if (!M)
     return nullptr;
-  return M.lookupSymbol<StructLike>(T.getName());
+  auto Def = M.lookupSymbol<StructLike>(T.getName());
+  assert((!Def || Def.getStructType() == T) &&
+         "expecting the flags of the struct type to match its definition");
+  return Def;
 }
 
-// Parse !nbdl.struct<@S> or !nbdl.struct<@S, cpp>.
+// Parse !nbdl.struct<@S, cpp, stable> where each flag is optional.
 mlir::Type nbdl_spec::StructType::parse(mlir::AsmParser& Parser) {
   mlir::FlatSymbolRefAttr Name;
   if (Parser.parseLess() || Parser.parseAttribute(Name))
     return {};
-  bool Cpp = mlir::succeeded(Parser.parseOptionalComma());
-  if ((Cpp && Parser.parseKeyword("cpp")) || Parser.parseGreater())
+  bool Cpp = false;
+  bool Stable = false;
+  while (mlir::succeeded(Parser.parseOptionalComma())) {
+    llvm::SMLoc Loc = Parser.getCurrentLocation();
+    llvm::StringRef Keyword;
+    if (Parser.parseKeyword(&Keyword))
+      return {};
+    if (Keyword == "cpp" && !Cpp && !Stable)
+      Cpp = true;
+    else if (Keyword == "stable" && !Stable)
+      Stable = true;
+    else {
+      Parser.emitError(Loc, "unexpected struct flag: ") << Keyword;
+      return {};
+    }
+  }
+  if (Parser.parseGreater())
     return {};
-  return get(Parser.getContext(), Name, Cpp);
+  return get(Parser.getContext(), Name, Cpp, Stable);
 }
 
 void nbdl_spec::StructType::print(mlir::AsmPrinter& Printer) const {
@@ -132,6 +148,8 @@ void nbdl_spec::StructType::print(mlir::AsmPrinter& Printer) const {
   Printer.printAttribute(getName());
   if (getCpp())
     Printer << ", cpp";
+  if (getStable())
+    Printer << ", stable";
   Printer << '>';
 }
 

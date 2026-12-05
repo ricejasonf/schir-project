@@ -221,9 +221,13 @@ def Nbdl_Struct : TypeDef<Nbdl_Dialect, "Struct",
   let description = [{
     Represent an instance of a struct defined by a DefineStructOp
     or of a strong alias defined by a DefineAliasOp.
-    Mark a struct that is visible to C++ with `cpp`.
+    Mark a struct that is visible to C++ with `cpp` and a struct whose
+    instances are never copied or moved with `stable`. Each flag mirrors
+    the definition, so build the type with `getStructType` of the
+    definition.
   }];
-  let parameters = (ins "::mlir::FlatSymbolRefAttr":$name, "bool":$cpp);
+  let parameters = (ins "::mlir::FlatSymbolRefAttr":$name, "bool":$cpp,
+                        "bool":$stable);
   let hasCustomAssemblyFormat = 1;
 }
 
@@ -389,6 +393,8 @@ def Nbdl_StructLike : OpInterface<"StructLike"> {
       "bool", "isAlias">,
     InterfaceMethod<"Return true if the type is visible to C++.",
       "bool", "getCpp">,
+    InterfaceMethod<"Return true if an instance is never copied or moved.",
+      "bool", "getStable">,
     InterfaceMethod<[{
         Return true if no type of a value that the type holds is
         unresolved or contains an incomplete struct.
@@ -398,7 +404,7 @@ def Nbdl_StructLike : OpInterface<"StructLike"> {
       "::nbdl_spec::StructType", "getStructType", (ins), [{}], [{
         return ::nbdl_spec::StructType::get($_op->getContext(),
             ::mlir::FlatSymbolRefAttr::get($_op.getSymNameAttr()),
-            $_op.getCpp());
+            $_op.getCpp(), $_op.getStable());
       }]>,
     InterfaceMethod<[{
         Return true if the C++ translation forward declared the type.
@@ -628,10 +634,15 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
     implemented by the struct are defined completely within the IR such that
     any manual definitions in C++ using the generated name like
     `match_impl<sym_name>` will have unspecified behaviour.
+
+    Mark a struct with `stable` when an instance is never copied, moved,
+    or replaced once constructed, so a reference to it stays valid for its
+    lifetime (eg a context). A tag ignores `stable`, since it holds no
+    state.
   }];
 
   let regions = (region MaxSizedRegion<1>:$body);
-  let arguments = (ins StrAttr:$sym_name, UnitAttr:$cpp);
+  let arguments = (ins StrAttr:$sym_name, UnitAttr:$cpp, UnitAttr:$stable);
   let results = (outs);
   let hasVerifier = 1;
   let extraClassDeclaration = [{
@@ -690,6 +701,8 @@ def Nbdl_DefineAliasOp : Nbdl_Op<"define_alias",
   let hasVerifier = 1;
   let extraClassDeclaration = [{
     bool isAlias() { return true; }
+
+    bool getStable() { return false; }
 
     // Return true if the aliased type is complete.
     bool isComplete();

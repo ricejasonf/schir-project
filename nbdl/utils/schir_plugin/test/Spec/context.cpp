@@ -16,6 +16,7 @@
 #include <concepts>
 #include <memory>
 #include <string>
+#include <type_traits>
 
 namespace {
 namespace foo {
@@ -59,6 +60,13 @@ namespace foo {
 }
 }  // namespace foo
 }  // namespace
+
+// Do not copy or move a context.
+static_assert(!std::is_copy_constructible_v<foo::my_context>);
+static_assert(!std::is_move_constructible_v<foo::my_context>);
+static_assert(!std::is_copy_assignable_v<foo::my_context>);
+static_assert(!std::is_move_assignable_v<foo::my_context>);
+static_assert(std::is_copy_constructible_v<foo::point>);
 
 int main() {
   std::string boo = "this is a boo";

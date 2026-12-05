@@ -1148,8 +1148,16 @@ private:
     OS << "public:\n";
     WriteMemberDecls(Op);
     WriteConstructor(Op);
+    if (Op.getStable())
+      WriteDeletedCopy(Name);
     OS << "};\n";
     Flush();
+  }
+
+  // Delete the copy and move constructors and assignments.
+  void WriteDeletedCopy(llvm::StringRef Name) {
+    OS << Name << '(' << Name << " const&) = delete;\n";
+    OS << Name << "& operator=(" << Name << " const&) = delete;\n";
   }
 
   void WriteMemberDecls(DefineStructOp Op) {

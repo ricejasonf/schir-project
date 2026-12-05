@@ -49,7 +49,7 @@
     ;; Define a context named Name whose body BodyProc is called
     ;; with the init params and return its named-struct.
     (define (%make-context Loc Name InitParamCount BodyProc)
-      (make-struct
+      (make-stable-struct
         Loc
         Name
         InitParamCount

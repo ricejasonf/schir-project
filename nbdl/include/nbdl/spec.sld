@@ -748,16 +748,16 @@
 
     ;; Create a nbdl.define_struct as a top level operation whose body
     ;; calls BodyProc with init params of the types ParamTypes.
-    (define (%define-struct-op Loc Name ParamTypes CppVisible BodyProc)
+    (define (%define-struct-op Loc Name ParamTypes CppVisible Stable BodyProc)
       (top-level-op
         Loc
         Name
         (lambda (SymName)
           (define Attrs
-            (if CppVisible
-              (list (list "sym_name" (string-attr SymName))
-                    (list "cpp" (unit-attr)))
-              (list (list "sym_name" (string-attr SymName)))))
+            (append
+              (list (list "sym_name" (string-attr SymName)))
+              (if CppVisible (list (list "cpp" (unit-attr))) '())
+              (if Stable (list (list "stable" (unit-attr))) '())))
           ; TODO Give create-op* more explicit inputs perhaps with records.
           (define Regions
             (list
@@ -801,7 +801,8 @@
     ;; their types, lifting string-likes to C++ types.
     ;; Call MembersProc with the init params to get a list of members
     ;; (Key Value) or (Key Value KeyLoc) where each Key is a member name.
-    (define (make-struct Loc Name InitParams MembersProc)
+    ;; Mark the struct stable if Stable is true.
+    (define (%make-struct Loc Name InitParams Stable MembersProc)
       (define Sym (%name->symbol Name))
       (define ParamTypes
         (if (exact-integer? InitParams)
@@ -813,6 +814,7 @@
           Sym
           ParamTypes
           (%export-cpp-name? Sym)
+          Stable
           (lambda Params
             (for-each
               (lambda (Member)
@@ -822,6 +824,14 @@
         (set! %lowerable-struct-ops
           (cons DefineStructOp %lowerable-struct-ops)))
       (make-named-struct (top-level-name Sym) DefineStructOp))
+
+    ;; Define a struct whose instances may be copied or moved.
+    (define (make-struct Loc Name InitParams MembersProc)
+      (%make-struct Loc Name InitParams #f MembersProc))
+
+    ;; Define a struct whose instances are never copied or moved.
+    (define (make-stable-struct Loc Name InitParams MembersProc)
+      (%make-struct Loc Name InitParams #t MembersProc))
 
     ;; Define a struct where each key is a member name.
     ;; Give either every formal a type as (Formal : Type) or none.
@@ -2142,6 +2152,7 @@
     make-fn
     make-match-fn
     make-struct
+    make-stable-struct
     make-alias
     finalize-module
     write-lower-module
