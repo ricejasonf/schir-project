@@ -1183,7 +1183,10 @@ struct InferExtractType : OpRewriteSchirClang<nbdl_spec::ExtractOp> {
     } else if (Types.size() == 1) {
       NewT = Types.front();
     } else {
-      NewT = nbdl_spec::RawVariantType::get(Ctx, Types);
+      NewT = nbdl_spec::RawVariantType::getChecked(
+          [&] { return Op.emitError(); }, Ctx, llvm::ArrayRef(Types));
+      if (!NewT)
+        NewT = nbdl_spec::EmptyType::get(Ctx);
     }
     Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewT); });
     return llvm::success();

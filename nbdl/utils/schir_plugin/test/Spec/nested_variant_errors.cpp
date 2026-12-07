@@ -73,6 +73,15 @@
 (type "!nbdl.raw_variant<>")
 }
 
+// Reject a raw variant with a stable struct as an alternative.
+// CHECK: error: !nbdl.raw_variant cannot have a stable struct as an alternative: '!nbdl.struct<@stable_struct, stable>'
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:2: error: (schir_scheme) mlir type parse failed
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir mlir) type))
+(type "!nbdl.raw_variant<!nbdl.struct<@stable_struct, stable>, i32>")
+}
+
 using single_raw_variant_t = nbdl::raw_variant<int>;
 using duplicate_raw_variant_t = nbdl::raw_variant<int, int>;
 

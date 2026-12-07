@@ -743,8 +743,20 @@ void nbdl_spec_variant_type(schir::Context& C, schir::ValueRefs Args) {
       return C.RaiseError("duplicate type in variant: {}", Arg);
     Types.push_back(T);
   }
-  C.Cont(C.CreateAny<mlir::Type>(
-      nbdl_spec::VariantType::get(C.MLIRContext.get(), Types)));
+  mlir::MLIRContext* Ctx = C.MLIRContext.get();
+  nbdl_spec::VariantType T;
+  llvm::LogicalResult Result = mlir_helper::WithDiagnosticsHandler(
+    C, C.getLoc(), [&] {
+      mlir::Location Loc =
+          mlir::OpaqueLoc::get(C.getLoc().getOpaqueEncoding(), Ctx);
+      T = nbdl_spec::VariantType::getChecked(
+          [&] { return mlir::emitError(Loc); }, Ctx, llvm::ArrayRef(Types));
+      return llvm::success(T != nullptr);
+    },
+    "invalid variant type");
+  if (llvm::failed(Result))
+    return;
+  C.Cont(C.CreateAny<mlir::Type>(T));
 }
 
 // Get the list of the types of the members of a nbdl.define_struct

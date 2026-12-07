@@ -247,6 +247,12 @@ nbdl_spec::DefineStructOp::getMembers() {
   return llvm::to_vector<4>(getBody().front().getOps<DefineMemberOp>());
 }
 
+// Return true if T is a stable struct.
+static bool isStableStruct(mlir::Type T) {
+  auto StructT = llvm::dyn_cast<nbdl_spec::StructType>(T);
+  return StructT && StructT.getStable();
+}
+
 llvm::LogicalResult nbdl_spec::DefineStructOp::verify() {
   if (isExternal())
     return llvm::success();
@@ -260,6 +266,11 @@ llvm::LogicalResult nbdl_spec::DefineStructOp::verify() {
       if (Prev.getName() == Member.getName())
         return Member.emitOpError("member is defined more than once: ")
           << Member.getName();
+  if (!getStable())
+    for (DefineMemberOp Member : Members)
+      if (isStableStruct(Member.getValue().getType()))
+        return Member.emitOpError("a struct with a stable member must be "
+                                  "stable: ") << Member.getName();
   return llvm::success();
 }
 
@@ -345,6 +356,8 @@ llvm::LogicalResult nbdl_spec::DefineAliasOp::verify() {
     return emitOpError("aliased type is not resolved: ") << T;
   if (llvm::isa<StoreType>(T))
     return emitOpError("aliased type is a store: ") << T;
+  if (isStableStruct(T))
+    return emitOpError("aliased type is a stable struct: ") << T;
   return llvm::success();
 }
 
@@ -612,6 +625,10 @@ llvm::LogicalResult nbdl_spec::RawVariantType::verify(
       return llvm::failure();
     if (llvm::is_contained(Types.take_front(I), T))
       return EmitError() << "!nbdl.raw_variant has a duplicate type: " << T;
+    if (isStableStruct(T))
+      return EmitError()
+        << "!nbdl.raw_variant cannot have a stable struct as an "
+           "alternative: " << T;
   }
   return llvm::success();
 }
@@ -621,9 +638,14 @@ llvm::LogicalResult nbdl_spec::VariantType::verify(
     llvm::ArrayRef<mlir::Type> Types) {
   if (Types.empty())
     return EmitError() << "!nbdl.variant needs at least one type";
-  for (auto [I, T] : llvm::enumerate(Types))
+  for (auto [I, T] : llvm::enumerate(Types)) {
     if (llvm::is_contained(Types.take_front(I), T))
       return EmitError() << "!nbdl.variant has a duplicate type: " << T;
+    if (isStableStruct(T))
+      return EmitError()
+        << "!nbdl.variant cannot have a stable struct as an alternative: "
+        << T;
+  }
   return llvm::success();
 }
 
