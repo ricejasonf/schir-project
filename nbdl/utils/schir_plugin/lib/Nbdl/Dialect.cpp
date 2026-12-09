@@ -340,9 +340,38 @@ static llvm::LogicalResult verifyCaptures(mlir::Operation* Op) {
   return llvm::success();
 }
 
+nbdl_spec::QualType nbdl_spec::DefineStructOp::getSelfType() {
+  return QualType::get(getContext(), getStructType(), /*IsConst=*/false,
+                       /*IsVolatile=*/false, RefKind::LValue);
+}
+
+// Return true if Use of the self argument is an operand of a construct,
+// directly or through a cast_arg.
+static bool isConstructOperand(mlir::OpOperand& Use) {
+  mlir::Operation* User = Use.getOwner();
+  if (auto Cast = llvm::dyn_cast<nbdl_spec::CastArgOp>(User))
+    return llvm::all_of(Cast->getUsers(), [](mlir::Operation* CastUser) {
+      return llvm::isa<nbdl_spec::ConstructOp>(CastUser);
+    });
+  return llvm::isa<nbdl_spec::ConstructOp>(User);
+}
+
 llvm::LogicalResult nbdl_spec::DefineStructOp::verify() {
   if (isExternal())
     return llvm::success();
+  if (getBody().getNumArguments() == 0 ||
+      getSelf().getType() != getSelfType())
+    return emitOpError("expecting the self argument as the first block "
+                       "argument: ") << getSelfType();
+  for (mlir::OpOperand& Use : getSelf().getUses()) {
+    if (!getStable())
+      return mlir::emitError(Use.getOwner()->getLoc())
+        << "only a stable struct may use its self argument";
+    if (!isConstructOperand(Use))
+      return mlir::emitError(Use.getOwner()->getLoc())
+        << "expecting the self argument to be an operand of a construct "
+           "in the init args of a member";
+  }
   for (mlir::Operation& BodyOp : getBody().front())
     if (!isa<DefineMemberOp>(BodyOp))
       return emitOpError("expecting only members in the body: ")

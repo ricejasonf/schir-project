@@ -52,6 +52,8 @@
       (load-builtin "nbdl_spec_struct_type"))
     (define nbdl_spec_qual_struct_type
       (load-builtin "nbdl_spec_qual_struct_type"))
+    (define nbdl_spec_struct_self_type
+      (load-builtin "nbdl_spec_struct_self_type"))
     (define nbdl_spec_struct_member_types
       (load-builtin "nbdl_spec_struct_member_types"))
     (define verify-recursive-visits
@@ -747,7 +749,8 @@
         (else (error "expecting a symbol or string as a name: {}" Name))))
 
     ;; Create a nbdl.define_struct as a top level operation whose body
-    ;; calls BodyProc with init params of the types ParamTypes.
+    ;; calls BodyProc with init params of the types ParamTypes, after its
+    ;; self argument.
     (define (%define-struct-op Loc Name ParamTypes CppVisible Stable BodyProc)
       (top-level-op
         Loc
@@ -761,8 +764,10 @@
           ; TODO Give create-op* more explicit inputs perhaps with records.
           (define Regions
             (list
-              (list ParamTypes
-                    (lambda Params
+              (list (cons (nbdl_spec_struct_self_type SymName CppVisible
+                                                      Stable)
+                          ParamTypes)
+                    (lambda (Self . Params)
                       (apply BodyProc Params)))))
           (create-op*
             "nbdl.define_struct"

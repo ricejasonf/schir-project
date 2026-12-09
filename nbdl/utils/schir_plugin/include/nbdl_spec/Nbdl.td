@@ -621,9 +621,13 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
     Define a parameterized struct and expose its interface to the user
     (as a type.)
 
-    The block arguments are the constructor arguments. The body holds
-    only a DefineMemberOp for each member in order, and each member
-    initializes its value in its own region. There is no terminator.
+    The first block argument is the object under construction (self),
+    an lvalue reference of the struct type, and the rest are the
+    constructor parameters. Only a stable struct may use self in the
+    init args of a member, and only as an operand of a ConstructOp
+    (directly or through a CastArgOp), so no member reads a member that
+    is not constructed yet. The body holds only ordered DefineMemberOps,
+    and each member initializes its value in its own region.
     A struct with no members is a tag.
 
     If no region exists, then the operation is considered external.
@@ -649,6 +653,17 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
     bool isExternal() { return getBody().empty(); }
 
     bool isAlias() { return false; }
+
+    // Get the type of the self argument.
+    ::nbdl_spec::QualType getSelfType();
+
+    // Get the block argument of the object under construction.
+    ::mlir::BlockArgument getSelf() { return getBody().getArgument(0); }
+
+    // Get the block arguments of the constructor parameters.
+    ::mlir::Block::BlockArgListType getParams() {
+      return getBody().getArguments().drop_front(1);
+    }
 
     // Get the member with a member name or null if there is none.
     ::nbdl_spec::DefineMemberOp lookupMember(::llvm::StringRef Name);

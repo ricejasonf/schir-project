@@ -272,14 +272,16 @@ struct ExpandStructConstruct
     auto Def = llvm::dyn_cast_or_null<nbdl_spec::DefineStructOp>(StructDef);
     if (!Def || Def.isExternal())
       return emitError(Op, "struct is not defined: ") << DefT.getName();
-    mlir::Block& Body = Def.getBody().front();
-    if (Body.getNumArguments() != Op.getArgs().size())
-      return emitError(Op, "expecting ") << Body.getNumArguments()
+    if (!Def.getSelf().use_empty())
+      return emitError(Op, "struct that uses its self argument is not "
+                           "lowerable: ") << DefT.getName();
+    if (Def.getParams().size() != Op.getArgs().size())
+      return emitError(Op, "expecting ") << Def.getParams().size()
         << " arguments to construct struct " << DefT.getName();
 
     // Clone the init operations of each member in order.
     mlir::IRMapping Map;
-    Map.map(Body.getArguments(), Op.getArgs());
+    Map.map(Def.getParams(), Op.getArgs());
     llvm::SmallVector<mlir::Value, 4> Elements;
     for (nbdl_spec::DefineMemberOp Member : Def.getMembers()) {
       mlir::Block& Init = Member.getInit().front();

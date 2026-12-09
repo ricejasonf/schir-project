@@ -576,6 +576,24 @@ void nbdl_spec_struct_type(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateAny<mlir::Type>(Def.getStructType()));
 }
 
+// Create the type of the self argument of a nbdl.define_struct from its
+// symbol name and its cpp and stable flags.
+// (struct-self-type sym-name cpp stable)
+void nbdl_spec_struct_self_type(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() != 3)
+    return C.RaiseError("invalid arity");
+  llvm::StringRef SymName = Args[0].getStringRef();
+  if (SymName.empty())
+    return C.RaiseError("expecting nonempty string-like: {}", Args[0]);
+  mlir::MLIRContext* Ctx = C.MLIRContext.get();
+  auto StructT = nbdl_spec::StructType::get(
+      Ctx, mlir::FlatSymbolRefAttr::get(Ctx, SymName),
+      Args[1].isTrue(), Args[2].isTrue());
+  C.Cont(C.CreateAny<mlir::Type>(nbdl_spec::QualType::get(
+      Ctx, StructT, /*IsConst=*/false, /*IsVolatile=*/false,
+      nbdl_spec::RefKind::LValue)));
+}
+
 // Create a !nbdl.tag of an mlir.type.
 // (tag-type type)
 void nbdl_spec_tag_type(schir::Context& C, schir::ValueRefs Args) {

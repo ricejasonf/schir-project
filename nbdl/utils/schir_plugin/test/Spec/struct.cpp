@@ -68,8 +68,8 @@ inline int twice(int X) {
 
 ; // Infer a member type from a typed init param.
 ; // CHECK-LABEL: sym_name = "::foo::typed_int"
-; // CHECK-NEXT: ^bb0(%arg0: !nbdl.cpp<"int">)
-; // CHECK: "nbdl.construct"(%arg0)
+; // CHECK-NEXT: ^bb0(%arg0: !nbdl.qual<!nbdl.struct<@"::foo::typed_int", cpp>, lvalue_ref>, %arg1: !nbdl.cpp<"int">)
+; // CHECK: "nbdl.construct"(%arg1)
 ; // CHECK-SAME: (!nbdl.cpp<"int">) -> !nbdl.cpp<"int">
 (define-struct typed_int ((X : 'int))
   (member: '.x !auto (init-args: X)))
@@ -104,13 +104,14 @@ inline int twice(int X) {
 
 ; // Resolve the member types of structs without C++.
 ; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "segment_s"}>
+; // CHECK-NEXT: ^bb0(%arg0: !nbdl.qual<!nbdl.struct<@segment_s>, lvalue_ref>,
 ; // CHECK: "nbdl.define_member"() <{name = "a"}> ({
-; // CHECK: [[A:%[0-9]+]] = "nbdl.construct"(%arg0, {{%[0-9]+}})
+; // CHECK: [[A:%[0-9]+]] = "nbdl.construct"(%arg1, {{%[0-9]+}})
 ; // CHECK-SAME: -> !nbdl.struct<@vec2_s>
 ; // CHECK-NEXT: "nbdl.cont"([[A]])
 ; // CHECK-NEXT: }) : () -> ()
 ; // CHECK-NEXT: "nbdl.define_member"() <{name = "b"}> ({
-; // CHECK: [[B:%[0-9]+]] = "nbdl.construct"(%arg1, {{%[0-9]+}})
+; // CHECK: [[B:%[0-9]+]] = "nbdl.construct"(%arg2, {{%[0-9]+}})
 ; // CHECK-NEXT: "nbdl.cont"([[B]])
 ; // CHECK-NEXT: }) : () -> ()
 ; // CHECK-NEXT: }) : () -> ()
@@ -129,8 +130,8 @@ inline int twice(int X) {
 
 ; // Infer a member type from a typed init param without C++.
 ; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "typed_i32_s"}>
-; // CHECK-NEXT: ^bb0(%arg0: i32)
-; // CHECK: "nbdl.construct"(%arg0)
+; // CHECK-NEXT: ^bb0(%arg0: !nbdl.qual<!nbdl.struct<@typed_i32_s>, lvalue_ref>, %arg1: i32)
+; // CHECK: "nbdl.construct"(%arg1)
 ; // CHECK-SAME: (i32) -> i32
 (define-struct typed_i32_s ((X : i32))
   (member: '.x !auto (init-args: X)))

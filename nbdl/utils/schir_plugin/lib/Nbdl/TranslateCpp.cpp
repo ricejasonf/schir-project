@@ -1142,7 +1142,8 @@ private:
     ValueMapScope Scope(ValueMap);
 
     // Set the arg names first.
-    for (mlir::BlockArgument BlockArg : Op.getBody().getArguments())
+    SetLocalVal(Op.getSelf(), "(*this)");
+    for (mlir::BlockArgument BlockArg : Op.getParams())
       SetLocalVarName(BlockArg, "arg_");
 
     if (Op.isTag())
@@ -1208,7 +1209,7 @@ private:
     llvm::StringRef Name = DropNamespacePrefix(Op.getSymName());
     OS << "explicit " << Name;
     OS << '(';
-    llvm::interleaveComma(Op.getBody().getArguments(), OS,
+    llvm::interleaveComma(Op.getParams(), OS,
         [&](mlir::BlockArgument const& Arg) {
           if (schir_common::isPlaceholder(Arg.getType()))
             OS << "auto&&";
@@ -1220,10 +1221,10 @@ private:
     OS << ")";
     // Do not let a single untyped parameter hide the copy and move
     // constructors.
-    if (Op.getBody().getNumArguments() == 1 &&
-        schir_common::isPlaceholder(Op.getBody().getArgument(0).getType())) {
+    if (Op.getParams().size() == 1 &&
+        schir_common::isPlaceholder(Op.getParams().front().getType())) {
       OS << " requires (!";
-      PrintSameAsConstraint(Op.getBody().getArgument(0), Name);
+      PrintSameAsConstraint(Op.getParams().front(), Name);
       OS << ")";
     }
     OS << " \n: ";
