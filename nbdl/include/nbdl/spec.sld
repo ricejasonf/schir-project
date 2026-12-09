@@ -20,6 +20,8 @@
       (load-builtin "nbdl_spec_declare_cpp"))
     (define notify-handlers
       (load-builtin "nbdl_spec_notify_handlers"))
+    (define struct-init-fns
+      (load-builtin "nbdl_spec_struct_init_fns"))
     (define define-llvm-wrapper
       (load-builtin "nbdl_spec_define_llvm_wrapper"))
     (define mark-c-adapter
@@ -331,6 +333,8 @@
       (%finalize-exports CppOps %function-op?
                          (emit-cpp Module translate-cpp))
       (for-each (emit-cpp Module translate-cpp) (notify-handlers Module))
+      ;; Define the init functions that the structs declare.
+      (for-each (emit-cpp Module translate-cpp) (struct-init-fns Module))
       ;; Lower each function once for every exit dialect module.
       (%finalize-exports COps lower-op? add-to-lower-module)
       (%finalize-exports CInternalOps lower-op? add-to-lower-module)
@@ -750,8 +754,10 @@
 
     ;; Create a nbdl.define_struct as a top level operation whose body
     ;; calls BodyProc with init params of the types ParamTypes, after its
-    ;; self argument.
-    (define (%define-struct-op Loc Name ParamTypes CppVisible Stable BodyProc)
+    ;; self argument, and whose init function is the named-fn InitFn
+    ;; unless it is #f.
+    (define (%define-struct-op Loc Name ParamTypes CppVisible Stable InitFn
+                               BodyProc)
       (top-level-op
         Loc
         Name
@@ -760,7 +766,11 @@
             (append
               (list (list "sym_name" (string-attr SymName)))
               (if CppVisible (list (list "cpp" (unit-attr))) '())
-              (if Stable (list (list "stable" (unit-attr))) '())))
+              (if Stable (list (list "stable" (unit-attr))) '())
+              (if InitFn
+                (list (list "init_fn"
+                            (flat-symbolref-attr (named-fn-sym-name InitFn))))
+                '())))
           ; TODO Give create-op* more explicit inputs perhaps with records.
           (define Regions
             (list
@@ -776,6 +786,28 @@
             '()
             '()
             Regions))))
+
+    ;; Return whether the member Key has an init-store hook and raise an
+    ;; error if it has more than one.
+    (define-syntax %struct-init-hook?
+      (syntax-rules ()
+        ((%struct-init-hook? Key) #f)
+        ((%struct-init-hook? Key Fn) #t)
+        ((%struct-init-hook? Key Fn FnN ...)
+         (error-with-loc (syntax-source-loc Key)
+                         "expecting at most one init-store: {}" Key))))
+
+    ;; Visit the init-store hook of the member Key of type Type of the
+    ;; struct Self, if it has one, with the member and the struct.
+    (define-syntax %struct-init-hook
+      (syntax-rules (=>)
+        ((%struct-init-hook Self Key Type) #t)
+        ((%struct-init-hook Self Key Type Fn FnN ...)
+         (begin
+           (close-previous-scope)
+           (let ((Ctx (lift-store Self)))
+             (match (get Ctx Key)
+               (Type => (lambda (Member) (visit Fn Member Ctx)))))))))
 
     ;; Build the nbdl.define_member of a struct member
     ;; (Key Value) or (Key Value KeyLoc) where Key is a member name.
@@ -802,72 +834,110 @@
                       (lambda (V) (build-cont KeyLoc V)))))))))
 
     ;; Define a struct named Name and return its named-struct.
-    ;; Take InitParams as a count of untyped init params or a list of
-    ;; their types, lifting string-likes to C++ types.
+    ;; Take InitParamTypes as a list of the init param types, lifting
+    ;; string-likes to C++ types.
     ;; Call MembersProc with the init params to get a list of members
     ;; (Key Value) or (Key Value KeyLoc) where each Key is a member name.
     ;; Mark the struct stable if Stable is true.
-    (define (%make-struct Loc Name InitParams Stable MembersProc)
+    ;; Give the struct the init function of the named-fn InitFn unless it
+    ;; is #f.
+    (define (%make-struct Loc Name InitParamTypes Stable InitFn MembersProc)
       (define Sym (%name->symbol Name))
+      (define CppVisible (%export-cpp-name? Sym))
       (define ParamTypes
-        (if (exact-integer? InitParams)
-          (make-list InitParams !nbdl.unknown)
-          (map (lambda (T) (%cpp-or-type T Loc)) InitParams)))
+        (map (lambda (T) (%cpp-or-type T Loc)) InitParamTypes))
       (define DefineStructOp
         (%define-struct-op
           Loc
           Sym
           ParamTypes
-          (%export-cpp-name? Sym)
+          CppVisible
           Stable
+          InitFn
           (lambda Params
             (for-each
               (lambda (Member)
                 (%struct-member Loc Member))
               (apply MembersProc Params)))))
-      (unless (%export-cpp-name? Sym)
+      (unless CppVisible
         (set! %lowerable-struct-ops
           (cons DefineStructOp %lowerable-struct-ops)))
       (make-named-struct (top-level-name Sym) DefineStructOp))
 
     ;; Define a struct whose instances may be copied or moved.
-    (define (make-struct Loc Name InitParams MembersProc)
-      (%make-struct Loc Name InitParams #f MembersProc))
+    (define (make-struct Loc Name InitParamTypes MembersProc)
+      (define Stable #f)
+      (define InitFn #f)
+      (%make-struct Loc Name InitParamTypes Stable InitFn MembersProc))
 
     ;; Define a struct whose instances are never copied or moved.
-    (define (make-stable-struct Loc Name InitParams MembersProc)
-      (%make-struct Loc Name InitParams #t MembersProc))
+    (define (make-stable-struct Loc Name InitParamTypes MembersProc)
+      (define Stable #t)
+      (define InitFn #f)
+      (%make-struct Loc Name InitParamTypes Stable InitFn MembersProc))
+
+    ;; Return whether the struct attribute symbols Attrs include stable
+    ;; and raise an error for any unknown attribute.
+    (define (%struct-attrs-stable? Loc Attrs)
+      (for-each
+        (lambda (Attr)
+          (unless (eq? Attr 'stable)
+            (error-with-loc Loc "unknown struct attribute: {}" Attr)))
+        Attrs)
+      (if (memq 'stable Attrs) #t #f))
 
     ;; Define a struct where each key is a member name.
     ;; Give either every formal a type as (Formal : Type) or none.
+    ;; Give an optional (attrs: Attr ...) before the members where
+    ;; the attribute stable marks the struct stable.
+    ;; Give a member an optional (init-store: Fn) after its init-args to
+    ;; visit the match-fn or closure Fn with the store of the member and
+    ;; the store of the struct once every member is constructed.
     (define-syntax define-struct
-      (syntax-rules (: member: init-args:)
+      (syntax-rules (: attrs: member: init-args: init-store:)
         ((define-struct Name ((Formals : Types) ...)
-           (member: KeyN TypenameN (init-args: InitArgsNN ...)) ...)
+           (attrs: Attrs ...)
+           (member: KeyN TypenameN (init-args: InitArgsNN ...)
+                    (init-store: InitStoreNN) ...) ...)
          (define Name
-           (make-struct
-             (syntax-source-loc Name)
-             'Name
-             (list (%cpp-or-type Types (syntax-source-loc Types)) ...)
-             (lambda (Formals ...)
-               (list
-                 (list KeyN
-                       (construct TypenameN InitArgsNN ...)
-                       (syntax-source-loc KeyN))
-                 ...)))))
-        ((define-struct Name (Formals ...)
-           (member: KeyN TypenameN (init-args: InitArgsNN ...)) ...)
-         (define Name
-           (make-struct
-             (syntax-source-loc Name)
-             'Name
-             (length '(Formals ...))
-             (lambda (Formals ...)
-               (list
-                 (list KeyN
-                       (construct TypenameN InitArgsNN ...)
-                       (syntax-source-loc KeyN))
-                 ...)))))))
+           (let* ((Stable (%struct-attrs-stable? (syntax-source-loc Name)
+                                                 '(Attrs ...)))
+                  (InitFn
+                    (and (memq #t (list (%struct-init-hook? KeyN
+                                                            InitStoreNN ...)
+                                        ...))
+                         (make-fn
+                           (syntax-source-loc Name)
+                           (string-append "nbdl_struct_init_"
+                                          (symbol->string 'Name))
+                           (list (nbdl_spec_struct_self_type
+                                   (top-level-name 'Name)
+                                   (%export-cpp-name? 'Name)
+                                   Stable))
+                           '()
+                           (lambda (Self)
+                             (%struct-init-hook Self KeyN TypenameN
+                                                InitStoreNN ...)
+                             ...
+                             (return))))))
+             (%make-struct
+               (syntax-source-loc Name)
+               'Name
+               (list (%cpp-or-type Types (syntax-source-loc Types)) ...)
+               Stable
+               InitFn
+               (lambda (Formals ...)
+                 (list
+                   (list KeyN
+                         (construct TypenameN InitArgsNN ...)
+                         (syntax-source-loc KeyN))
+                   ...))))))
+        ((define-struct Name ((Formals : Types) ...)
+           (member: MemberArgsN ...) ...)
+         (define-struct Name ((Formals : Types) ...) (attrs:)
+           (member: MemberArgsN ...) ...))
+        ((define-struct Name (Formals ...) Member ...)
+         (define-struct Name ((Formals : !nbdl.unknown) ...) Member ...))))
 
     ;; Define a strong alias named Name of the type Type
     ;; and return its named-struct.

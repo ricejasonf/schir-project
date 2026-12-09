@@ -630,6 +630,10 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
     and each member initializes its value in its own region.
     A struct with no members is a tag.
 
+    The optional $init_fn names a function that takes only an lvalue
+    reference of the struct and runs once every member is constructed.
+    In C++, the constructor calls it with the object.
+
     If no region exists, then the operation is considered external.
     In C++, a struct type is created.
     Also in C++, the symbol should be a fully namespace qualified C++ type name.
@@ -646,7 +650,8 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
   }];
 
   let regions = (region MaxSizedRegion<1>:$body);
-  let arguments = (ins StrAttr:$sym_name, UnitAttr:$cpp, UnitAttr:$stable);
+  let arguments = (ins StrAttr:$sym_name, UnitAttr:$cpp, UnitAttr:$stable,
+                       OptionalAttr<FlatSymbolRefAttr>:$init_fn);
   let results = (outs);
   let hasVerifier = 1;
   let extraClassDeclaration = [{

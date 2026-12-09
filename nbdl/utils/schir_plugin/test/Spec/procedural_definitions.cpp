@@ -21,7 +21,7 @@ namespace foo {
 #pragma schir_scheme
 {
 (import (nbdl spec)
-        (only (schir base) current-source-loc length list map
+        (only (schir base) current-source-loc length list make-list map
                            string-append string->symbol))
 
 ; // Build definition names at runtime.
@@ -37,7 +37,8 @@ namespace foo {
 ; // CHECK-COUNT-3: "nbdl.define_member"
 (define Keys (list '.x '.y '.z))
 (define Point
-  (make-struct (current-source-loc) (Name "point") (length Keys)
+  (make-struct (current-source-loc) (Name "point")
+    (make-list (length Keys) !nbdl.unknown)
     (lambda Params
       (map (lambda (Key Param)
              (list Key (construct 'int Param)))

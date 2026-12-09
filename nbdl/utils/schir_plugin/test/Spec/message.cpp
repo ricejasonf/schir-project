@@ -74,10 +74,10 @@ namespace foo {
     (!variant 'std::monostate reset_count select_room rename_room set_topic))
 
   (define-context chat_app ()
-    (define-member '.count 'int 5)
-    (define-member '.selected 'int 0)
-    (define-member '.rooms 'foo::rooms_map)
-    (define-member '.topic topic "" 'false))
+    (member: '.count 'int (init-args: 5))
+    (member: '.selected 'int (init-args: 0))
+    (member: '.rooms 'foo::rooms_map (init-args:))
+    (member: '.topic topic (init-args: "" 'false)))
 
   ; // Dispatch a message that is not a variant.
   (define (dispatch Ctx Msg)

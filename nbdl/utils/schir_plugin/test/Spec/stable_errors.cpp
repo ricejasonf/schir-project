@@ -14,7 +14,7 @@
 {
 (import (nbdl spec) (nbdl spec context))
 (define-context stable_ctx ()
-  (define-member '.x 'int 1))
+  (member: '.x 'int (init-args: 1)))
 }
 
 // Reject a stable member in a struct that is not stable.
@@ -32,7 +32,7 @@
 {
 (import (nbdl spec) (nbdl spec context))
 (define-context stable_outer ()
-  (define-member '.ctx stable_ctx))
+  (member: '.ctx stable_ctx (init-args:)))
 }
 
 // Reject an alias of a stable struct.

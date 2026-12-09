@@ -100,9 +100,9 @@ inline constexpr struct key_t { } key;
 (define foo::key 'foo::key)
 (export-cpp app)
 (define-context app (I)
-  (define-member '.i 'int I)
-  (define-member '.s !auto
-    (store-compose foo::key (lift-store I) (lift-store I))))
+  (member: '.i 'int (init-args: I))
+  (member: '.s !auto
+    (init-args: (store-compose foo::key (lift-store I) (lift-store I)))))
 (finalize-module)
 }
 #endif

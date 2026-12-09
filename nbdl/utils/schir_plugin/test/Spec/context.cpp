@@ -22,11 +22,13 @@ namespace {
 namespace foo {
 #pragma schir_scheme
 {
-  (import (nbdl spec) (nbdl spec context))
+  (import (nbdl spec) (nbdl spec context)
+          (only (schir base) cons current-source-loc list map))
 
   (export-cpp
     point
     my_context
+    procedural_context
     set_foo
     counter_context
     make_counter_context
@@ -36,23 +38,30 @@ namespace foo {
     (member: '.x 'int (init-args: 1))
     (member: '.y 'int (init-args: 2)))
 
-  ; // Declare members from a procedure called in a context body.
-  (define (define-counters . Keys)
-    (for-each (lambda (Key) (define-member Key 'int 0)) Keys))
-
   (define-context my_context (arg1 arg2 arg3)
-    (define-member '.foo 'int 42)
-    (define-member '.bar 'std::string "initial string value")
-    (define-member '.baz 'int arg1)
-    (define-member '.boo 'std::string arg2)
+    (member: '.foo 'int (init-args: 42))
+    (member: '.bar 'std::string (init-args: "initial string value"))
+    (member: '.baz 'int (init-args: arg1))
+    (member: '.boo 'std::string (init-args: arg2))
     ; // Forward a move-only formal.
-    (define-member '.ptr "std::unique_ptr<int>" arg3)
+    (member: '.ptr "std::unique_ptr<int>" (init-args: arg3))
     ; // Construct a member without init args.
-    (define-member '.point point)
-    ; // Bind a local name that is not a member.
-    (define Key '.local_key)
-    (define-member Key 'int 7)
-    (define-counters '.count_a '.count_b))
+    (member: '.point point (init-args:)))
+
+  ; // Declare members of a stable struct from a procedure.
+  (define (counter-members . Keys)
+    (map (lambda (Key) (list Key (construct 'int 0))) Keys))
+
+  (define procedural_context
+    (make-stable-struct
+      (current-source-loc)
+      'procedural_context
+      (list !nbdl.unknown)
+      (lambda (Value)
+        ; // Bind a local name that is not a member.
+        (define Key '.local_key)
+        (cons (list Key (construct 'int Value))
+              (counter-members '.count_a '.count_b)))))
 
   ; // Refer to a context by its name.
   (define-fn set_foo ((Ctx : (& my_context)) (Value : 'int)) -> ()
@@ -60,7 +69,7 @@ namespace foo {
     (return))
 
   (define-context counter_context ()
-    (define-member '.count 'int 3))
+    (member: '.count 'int (init-args: 3)))
 
   ; // Return a constructed context without copying or moving it.
   (define-fn make_counter_context () -> (counter_context)
@@ -92,9 +101,12 @@ int main() {
   SCHIR_ASSERT(*ctx.ptr == 3);
   SCHIR_ASSERT(ctx.point.x == 1);
   SCHIR_ASSERT(ctx.point.y == 2);
-  SCHIR_ASSERT(ctx.local_key == 7);
-  SCHIR_ASSERT(ctx.count_a == 0);
-  SCHIR_ASSERT(ctx.count_b == 0);
+
+  foo::procedural_context procedural(7);
+  SCHIR_ASSERT(procedural.local_key == 7);
+  SCHIR_ASSERT(procedural.count_a == 0);
+  SCHIR_ASSERT(procedural.count_b == 0);
+  static_assert(!std::is_copy_constructible_v<foo::procedural_context>);
 
   static_assert(std::same_as<decltype(foo::set_foo),
                              void(foo::my_context&, int)>);

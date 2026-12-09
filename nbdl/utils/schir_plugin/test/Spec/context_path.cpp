@@ -66,10 +66,10 @@ namespace foo {
     (member: '.y 'int (init-args: 2)))
 
   (define-context app (Selected)
-    (define-member '.selected 'std::string Selected)
-    (define-member '.names 'foo::names_map)
-    (define-member '.counter 'foo::counter)
-    (define-member '.point point))
+    (member: '.selected 'std::string (init-args: Selected))
+    (member: '.names 'foo::names_map (init-args:))
+    (member: '.counter 'foo::counter (init-args:))
+    (member: '.point point (init-args:)))
 
   ; // Define paths as procedures that extend a path with get.
   (define (GetSelected Ctx) (get Ctx '.selected))

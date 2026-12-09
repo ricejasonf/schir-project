@@ -1109,11 +1109,12 @@ class DefineStructWriter : public NbdlSpecWriter {
 public:
   using NbdlSpecWriter::NbdlSpecWriter;
 
-  // Define a complete struct or alias or forward declare an incomplete one
-  // marking it with ForwardDeclaredAttrName.
+  // Define a complete struct or alias or forward declare an incomplete one,
+  // or one with an init function, marking it with ForwardDeclaredAttrName.
   void DeclareStructLike(StructLike Op) {
     auto StructDef = dyn_cast<DefineStructOp>(Op.getOperation());
-    if ((StructDef && StructDef.isExternal()) || Op.isComplete())
+    if ((StructDef && StructDef.isExternal()) ||
+        (Op.isComplete() && !(StructDef && StructDef.getInitFn())))
       return VisitStructLike(Op);
     SetLoc(Op.getLoc());
     llvm::StringRef ClassKey = StructDef && StructDef.isTag() ? "struct"
@@ -1176,6 +1177,9 @@ private:
 
   void CreateClass(DefineStructOp Op) {
     llvm::StringRef Name = DropNamespacePrefix(Op.getSymName());
+    if (std::optional<llvm::StringRef> InitFn = Op.getInitFn())
+      OS << "inline void " << DropNamespacePrefix(*InitFn) << '(' << Name
+         << "&);\n";
     OS << "class " << Name << " {\n";
     OS << "public:\n";
     WriteMemberDecls(Op);
@@ -1238,7 +1242,10 @@ private:
             WriteInitLambda(Member);
           OS << ')';
         });
-    OS << "\n{ }\n";
+    OS << "\n{";
+    if (std::optional<llvm::StringRef> InitFn = Op.getInitFn())
+      OS << ' ' << DropNamespacePrefix(*InitFn) << "(*this);";
+    OS << " }\n";
   }
 
   // Return true if the init-args of Member are written without its ops.

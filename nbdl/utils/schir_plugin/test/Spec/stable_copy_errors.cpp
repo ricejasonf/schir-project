@@ -18,7 +18,7 @@
 (export-cpp ref_ctx observe_ctx mutate_ctx pass_ctx make_ctx take_ctx
             pass_fresh_ctx)
 (define-context ref_ctx ()
-  (define-member '.x 'int 1))
+  (member: '.x 'int (init-args: 1)))
 (define-fn observe_ctx ((C : (const& ref_ctx))) -> ()
   (return))
 (define-fn mutate_ctx ((C : (& ref_ctx))) -> ()
@@ -47,7 +47,7 @@
 {
 (import (nbdl spec) (nbdl spec context) (only (schir mlir) type))
 (define-context cast_ctx ()
-  (define-member '.x 'int 1))
+  (member: '.x 'int (init-args: 1)))
 (define-fn copy_ctx
     ((C : (type "!nbdl.qual<!nbdl.struct<@cast_ctx, stable>, const>")))
     -> ()
@@ -75,10 +75,10 @@
 {
 (import (nbdl spec) (nbdl spec context))
 (define-context assign_ctx ()
-  (define-member '.x 'int 1))
+  (member: '.x 'int (init-args: 1)))
 (define-context assign_outer ()
-  (define-member '.ctx assign_ctx)
-  (define-member '.n 'int 0))
+  (member: '.ctx assign_ctx (init-args:))
+  (member: '.n 'int (init-args: 0)))
 }
 
 // Reject an assign to or from a stable struct.
@@ -103,7 +103,7 @@
 {
 (import (nbdl spec) (nbdl spec context))
 (define-context stable_ctx ()
-  (define-member '.x 'int 1))
+  (member: '.x 'int (init-args: 1)))
 }
 
 // Reject a stable struct as a construct argument.

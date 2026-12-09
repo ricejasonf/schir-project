@@ -747,6 +747,30 @@ void nbdl_spec_notify_handlers(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateList(Handlers));
 }
 
+// Get the list of the init functions of the C++-visible structs in a
+// module in order.
+// (struct-init-fns module)
+void nbdl_spec_struct_init_fns(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() != 1)
+    return C.RaiseError("invalid arity");
+  auto Module = dyn_cast_or_null<mlir::ModuleOp>(
+      dyn_cast<mlir::Operation>(Args.front()));
+  if (!Module)
+    return C.RaiseError("expecting builtin.module: {}", Args.front());
+  llvm::SmallVector<schir::Value, 4> Fns;
+  for (auto Def : Module.getOps<nbdl_spec::DefineStructOp>()) {
+    std::optional<llvm::StringRef> InitFn = Def.getInitFn();
+    if (!Def.getCpp() || !InitFn)
+      continue;
+    auto Fn = Module.lookupSymbol<mlir::func::FuncOp>(*InitFn);
+    if (!Fn)
+      return C.RaiseError("init function is not defined: {}",
+                          schir::Value(Def.getOperation()));
+    Fns.push_back(schir::Value(Fn.getOperation()));
+  }
+  C.Cont(C.CreateList(Fns));
+}
+
 // Create a !nbdl.variant of mlir.types in order.
 // (variant-type type ...)
 void nbdl_spec_variant_type(schir::Context& C, schir::ValueRefs Args) {

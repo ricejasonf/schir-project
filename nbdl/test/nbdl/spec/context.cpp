@@ -5,50 +5,67 @@
 // http://www.boost.org/LICENSE_1_0.txt)
 //
 
+#include <nbdl/spec.hpp>
 #include <catch.hpp>
 #include <memory>
 #include <string>
+#include <type_traits>
 
 namespace {
 namespace foo {
 #pragma schir_scheme
 {
-  (import (nbdl spec) (nbdl spec context))
+  (import (nbdl spec) (nbdl spec context)
+          (only (schir base) cons current-source-loc list map))
 
   (export-cpp
     point
-    my_context)
+    my_context
+    procedural_context)
 
   (define-struct point ()
     (member: '.x 'int (init-args: 1))
     (member: '.y 'int (init-args: 2)))
 
-  ; // Declare members from a procedure called in a context body.
-  (define (define-counters . Keys)
-    (for-each (lambda (Key) (define-member Key 'int 0)) Keys))
-
   (define-context my_context (arg1 arg2 arg3)
-    (define-member '.foo 'int 42)
-    (define-member '.bar 'std::string "initial string value")
-    (define-member '.baz 'int arg1)
-    (define-member '.boo 'std::string arg2)
+    (member: '.foo 'int (init-args: 42))
+    (member: '.bar 'std::string (init-args: "initial string value"))
+    (member: '.baz 'int (init-args: arg1))
+    (member: '.boo 'std::string (init-args: arg2))
     ; // Forward a move-only formal.
-    (define-member '.ptr "std::unique_ptr<int>" arg3)
+    (member: '.ptr "std::unique_ptr<int>" (init-args: arg3))
     ; // Construct a member without init args.
-    (define-member '.point point)
-    ; // Bind a local name that is not a member.
-    (define Key '.local_key)
-    (define-member Key 'int 7)
-    (define-counters '.count_a '.count_b))
+    (member: '.point point (init-args:)))
+
+  ; // Declare members of a stable struct from a procedure.
+  (define (counter-members . Keys)
+    (map (lambda (Key) (list Key (construct 'int 0))) Keys))
+
+  (define procedural_context
+    (make-stable-struct
+      (current-source-loc)
+      'procedural_context
+      (list !nbdl.unknown)
+      (lambda (Value)
+        ; // Bind a local name that is not a member.
+        (define Key '.local_key)
+        (cons (list Key (construct 'int Value))
+              (counter-members '.count_a '.count_b)))))
 
   (finalize-module)
 }
 }  // namespace foo
 }  // namespace
 
+// Do not copy or move a context.
+static_assert(!std::is_copy_constructible_v<foo::my_context>);
+static_assert(!std::is_move_constructible_v<foo::my_context>);
+static_assert(!std::is_copy_constructible_v<foo::procedural_context>);
+static_assert(std::is_copy_constructible_v<foo::point>);
+
 TEST_CASE("Construct context", "[spec][context]") {
   std::string boo = "this is a boo";
-  auto ctx = foo::my_context(5, std::move(boo), std::make_unique<int>(3));
+  foo::my_context ctx(5, std::move(boo), std::make_unique<int>(3));
   CHECK(ctx.foo == 42);
   CHECK(ctx.bar == std::string("initial string value"));
   CHECK(ctx.baz == 5);
@@ -56,6 +73,10 @@ TEST_CASE("Construct context", "[spec][context]") {
   CHECK(*ctx.ptr == 3);
   CHECK(ctx.point.x == 1);
   CHECK(ctx.point.y == 2);
+}
+
+TEST_CASE("Construct procedural context", "[spec][context]") {
+  foo::procedural_context ctx(7);
   CHECK(ctx.local_key == 7);
   CHECK(ctx.count_a == 0);
   CHECK(ctx.count_b == 0);
