@@ -230,6 +230,8 @@ protected:
       WriteExpr(Op);
     } else if (auto Op = V.getDefiningOp<TagOp>()) {
       WriteExpr(Op);
+    } else if (ValueMap.lookup(V).empty() && isPureCapture(V)) {
+      WritePureCapture(V);
     } else {
       if (IsFwd) {
         OS << "static_cast<decltype(";
@@ -241,6 +243,16 @@ protected:
         PrintLocalVal(V);
       }
     }
+  }
+
+  // Write a pure capture as an inline expression
+  void WritePureCapture(mlir::Value V) {
+    if (auto Op = V.getDefiningOp<ConstructOp>())
+      WriteConstructExpr(Op);
+    else if (auto Op = V.getDefiningOp<VisitOp>())
+      WriteVisitExpr(Op);
+    else
+      WriteCallExpr(V.getDefiningOp<CallOp>());
   }
 
   // Special function to denote that we already checked for multiple uses.
@@ -630,6 +642,9 @@ private:
   }
 
   void Visit(VisitOp Op) {
+    // Write a pure capture where it is captured.
+    if (isPureCapture(Op.getResult()))
+      return;
     if (!isa<nbdl_spec::UnitType>(Op.getResult().getType())) {
       // Bind the result to a reference variable on the stack.
       OS << "auto&& "
@@ -658,17 +673,25 @@ private:
   void Visit(CallOp Op) {
     if (Op.getNumResults() > 1)
       return SetError("call should have less than 2 results", Op);
+    // Write a pure capture where it is captured.
+    if (Op.getNumResults() == 1 && isPureCapture(Op.getResult(0)))
+      return;
     if (Op.getNumResults() == 1 && !Op.getResult(0).use_empty()) {
       OS << "auto&& "
          << SetLocalVarName(Op.getResult(0), "result_")
          << " = ";
     }
+    WriteCallExpr(Op);
+    OS << ";\n";
+  }
+
+  void WriteCallExpr(CallOp Op) {
     OS << Op.getCallee() << '(';
     llvm::interleaveComma(Op.getOperands(), OS,
         [&](mlir::Value V) {
           WriteExpr(V);
         });
-    OS << ");\n";
+    OS << ')';
   }
 
   void Visit(UnwrapOp) {
@@ -709,14 +732,22 @@ private:
   }
 
   void Visit(ConstructOp Op) {
+    // Write a pure capture where it is captured.
+    if (isPureCapture(Op.getResult()))
+      return;
     OS << "auto " << SetLocalVarName(Op.getResult(), "construct_") << " = ";
+    WriteConstructExpr(Op);
+    OS << ";\n";
+  }
+
+  void WriteConstructExpr(ConstructOp Op) {
     VisitType(Op);
     OS << '(';
     llvm::interleaveComma(Op.getArgs(), OS,
         [&](mlir::Value V) {
           WriteExpr(V);
         });
-    OS << ");\n";
+    OS << ')';
   }
 
   void Visit(NoOp Op) {

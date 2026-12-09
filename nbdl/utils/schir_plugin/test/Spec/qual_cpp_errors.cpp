@@ -43,9 +43,9 @@ struct counter {
 
 #ifdef TEST_MUT
 // expected-error@* {{nbdl inference passes failed}}
-// expected-note@+12 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.cpp<"foo::counter">, const>' to '!nbdl.qual<!nbdl.cpp<"foo::counter">, lvalue_ref>'}}
-// expected-note@+15 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.cpp<"foo::counter">, const>' to '!nbdl.qual<!nbdl.cpp<"foo::counter">, lvalue_ref>'}}
-// expected-note@+18 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.cpp<"foo::counter">, const>' to '!nbdl.qual<!nbdl.cpp<"foo::counter">, rvalue_ref>'}}
+// expected-note@+12 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.cpp<"foo::counter">, const, lvalue_ref>' to '!nbdl.qual<!nbdl.cpp<"foo::counter">, lvalue_ref>'}}
+// expected-note@+15 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.cpp<"foo::counter">, const, lvalue_ref>' to '!nbdl.qual<!nbdl.cpp<"foo::counter">, lvalue_ref>'}}
+// expected-note@+18 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.cpp<"foo::counter">, const, lvalue_ref>' to '!nbdl.qual<!nbdl.cpp<"foo::counter">, rvalue_ref>'}}
 #pragma schir_scheme
 {
 (import (nbdl spec))

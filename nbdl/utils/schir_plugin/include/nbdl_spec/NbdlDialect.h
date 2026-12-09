@@ -189,6 +189,20 @@ bool isRawVariantCppType(mlir::Type T);
 // parameter of type To.
 bool isValidCastArg(mlir::Type From, mlir::Type To);
 
+// Return true if T is a stable struct.
+bool isStableStruct(mlir::Type T);
+
+// Return true if T is a reference to a stable struct.
+bool isStableRef(mlir::Type T);
+
+// Return true if V is captured without changing its address: the result
+// of a construct or a by-value result of a visit or call whose only use is
+// captured by the op directly after it.
+bool isPureCapture(mlir::Value V);
+
+// Get the unqualified type of a !nbdl.qual or T if it is not one.
+mlir::Type removeCVRef(mlir::Type T);
+
 // Get the type of the store that lifts a value of type T.
 StoreType getLiftedStoreType(mlir::Type T);
 

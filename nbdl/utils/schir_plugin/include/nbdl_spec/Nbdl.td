@@ -771,10 +771,13 @@ def Nbdl_ContOp : Nbdl_Op<"cont",
     [Terminator, HasParent<"::nbdl_spec::DefineMemberOp">]> {
   let description = [{
     Terminate the region of a DefineMemberOp with the value of the member.
+    The value is captured, so a stable struct is the value only as a
+    pure capture (see isPureCapture.)
   }];
 
   let arguments = (ins AnyType:$arg);
   let results = (outs);
+  let hasVerifier = 1;
 }
 
 def Nbdl_ConstructOp : Nbdl_Op<"construct", []> {
@@ -782,7 +785,8 @@ def Nbdl_ConstructOp : Nbdl_Op<"construct", []> {
     Construct an object of the result type with the arguments.  a node in a
     state tree until it is lifted (see LiftStoreOp.) Note that the result is a
     raw value (not a store) since the object is not a node in a state tree
-    until it is lifted (see LiftStoreOp.)
+    until it is lifted (see LiftStoreOp.) The arguments are captured, so a
+    stable struct is an argument only as a pure capture (see isPureCapture.)
   }];
 
   let arguments = (ins Variadic<AnyType>:$args);
@@ -852,11 +856,14 @@ def Nbdl_ReturnOp : Nbdl_Op<"return", [Terminator,
     Return the results from a FuncOp. Each operand must be of the
     corresponding result type unless either is a placeholder type until
     it is inferred. It may be nested in the regions of match operations
-    until they are inlined by the flatten pass.
+    until they are inlined by the flatten pass. The operands are
+    captured, so a stable struct is returned by value only as a pure
+    capture (see isPureCapture.)
   }];
 
   let arguments = (ins Variadic<AnyType>:$args);
   let results = (outs);
+  let hasVerifier = 1;
 }
 
 def Nbdl_VisitOp : Nbdl_Op<"visit", []> {
@@ -910,11 +917,13 @@ def Nbdl_VisitOp : Nbdl_Op<"visit", []> {
 def Nbdl_AssignOp : Nbdl_Op<"assign", [Terminator]> {
   let description = [{
     Assign the object of src to the object of dest
-    invalidating the children of both.
+    invalidating the children of both. Neither operand may be a
+    stable struct.
   }];
 
   let arguments = (ins AnyType:$dest, AnyType:$src);
   let results = (outs);
+  let hasVerifier = 1;
 }
 
 def Nbdl_ListenOp : Nbdl_Op<"listen", [Terminator]> {

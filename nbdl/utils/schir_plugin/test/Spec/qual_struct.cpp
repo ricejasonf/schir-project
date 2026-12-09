@@ -29,7 +29,7 @@ int read(counter const& C) {
 (import (nbdl spec))
 
 (export-cpp increment get_count tally increment_tally increment_tally_twice
-            observe_tally read_tally tally_count)
+            observe_tally read_tally tally_count copy_tally_count)
 
 (define-fn increment ((C : (!cpp "foo::counter&"))) -> ()
   (visit 'foo::bump (mut! C))
@@ -70,9 +70,7 @@ int read(counter const& C) {
 ; // CHECK-SAME: (!nbdl.struct<@"::foo::tally", cpp>)
 ; // CHECK-SAME: -> !nbdl.qual<!nbdl.struct<@"::foo::tally", cpp>, lvalue_ref>
 ; // CHECK-NEXT: func.call @"::foo::increment_tally"([[REF]])
-; // CHECK: [[CONST:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
-; // CHECK-SAME: -> !nbdl.qual<!nbdl.struct<@"::foo::tally", cpp>, const>
-; // CHECK-NEXT: [[CONST_REF:%[0-9]+]] = "nbdl.cast_arg"([[CONST]])
+; // CHECK: [[CONST_REF:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
 ; // CHECK-SAME: -> !nbdl.qual<!nbdl.struct<@"::foo::tally", cpp>, const, lvalue_ref>
 ; // CHECK-NEXT: func.call @"::foo::observe_tally"([[CONST_REF]])
 (define-fn observe_tally ((T : (const& tally))) -> ()
@@ -81,6 +79,14 @@ int read(counter const& C) {
   (visit increment_tally (mut! T))
   (visit observe_tally T)
   (return (visit read_tally T)))
+
+; // Copy a reference parameter to a value parameter.
+; // CHECK-LABEL: func.func @"::foo::copy_tally_count"
+; // CHECK: "nbdl.visit"(%{{[0-9]+}}, %arg0)
+; // CHECK-SAME: (!nbdl.func_name<@"::foo::tally_count">,
+; // CHECK-SAME: !nbdl.qual<!nbdl.struct<@"::foo::tally", cpp>, lvalue_ref>)
+(define-fn copy_tally_count ((T : (& tally))) -> ('int)
+  (return (visit tally_count T)))
 
 (write-nbdl-module (finalize-module))
 }
@@ -100,5 +106,7 @@ int main() {
   SCHIR_ASSERT(T.counter.value == 3);
   SCHIR_ASSERT(foo::read_tally(T) == 3);
   SCHIR_ASSERT(foo::tally_count(T) == 4);
+  SCHIR_ASSERT(T.counter.value == 3);
+  SCHIR_ASSERT(foo::copy_tally_count(T) == 4);
   SCHIR_ASSERT(T.counter.value == 3);
 }

@@ -40,8 +40,8 @@
 
 #ifdef TEST_MUT
 // expected-error@* {{nbdl inference passes failed}}
-// expected-note@+10 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.struct<@tally>, const>' to '!nbdl.qual<!nbdl.struct<@tally>, lvalue_ref>'}}
-// expected-note@+13 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.struct<@tally>, const>' to '!nbdl.qual<!nbdl.struct<@tally>, lvalue_ref>'}}
+// expected-note@+10 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.struct<@tally>, const, lvalue_ref>' to '!nbdl.qual<!nbdl.struct<@tally>, lvalue_ref>'}}
+// expected-note@+13 {{'nbdl.cast_arg' op invalid cast from '!nbdl.qual<!nbdl.struct<@tally>, const, lvalue_ref>' to '!nbdl.qual<!nbdl.struct<@tally>, lvalue_ref>'}}
 #pragma schir_scheme
 {
 (import (nbdl spec))

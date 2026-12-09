@@ -247,10 +247,97 @@ nbdl_spec::DefineStructOp::getMembers() {
   return llvm::to_vector<4>(getBody().front().getOps<DefineMemberOp>());
 }
 
-// Return true if T is a stable struct.
-static bool isStableStruct(mlir::Type T) {
+bool nbdl_spec::isStableStruct(mlir::Type T) {
   auto StructT = llvm::dyn_cast<nbdl_spec::StructType>(T);
   return StructT && StructT.getStable();
+}
+
+mlir::Type nbdl_spec::removeCVRef(mlir::Type T) {
+  if (auto QT = llvm::dyn_cast<nbdl_spec::QualType>(T))
+    return QT.getUnqualifiedType();
+  return T;
+}
+
+// Return true if a value of type T is a stable struct, a reference to
+// one, or a store that may hold one.
+static bool isStableObject(mlir::Type T) {
+  if (auto ST = llvm::dyn_cast<nbdl_spec::StoreType>(T))
+    return llvm::any_of(ST.getAlts(), [](mlir::TypeAttr Alt) {
+      return nbdl_spec::isStableStruct(Alt.getValue());
+    });
+  if (auto QT = llvm::dyn_cast<nbdl_spec::QualType>(T))
+    return nbdl_spec::isStableStruct(QT.getUnqualifiedType());
+  return nbdl_spec::isStableStruct(T);
+}
+
+bool nbdl_spec::isStableRef(mlir::Type T) {
+  // TODO StableRef should mean,
+  // "A reference to an object whose address is will not change."
+  llvm_unreachable("isStableRef is not defined yet");
+}
+
+// Get the operands that Op captures.
+static llvm::MutableArrayRef<mlir::OpOperand>
+getCaptureArgs(mlir::Operation* Op) {
+  if (llvm::isa<nbdl_spec::ReturnOp, nbdl_spec::ConstructOp,
+                nbdl_spec::ContOp, nbdl_spec::CallOp>(Op))
+    return Op->getOpOperands();
+  return {};
+}
+
+// Return true if Use captures its value.
+static bool isCapture(mlir::OpOperand& Use) {
+  return llvm::any_of(getCaptureArgs(Use.getOwner()),
+                      [&](mlir::OpOperand& Captured) {
+                        return &Captured == &Use;
+                      });
+}
+
+bool nbdl_spec::isPureCapture(mlir::Value V) {
+  mlir::Operation* Op = V.getDefiningOp();
+  if (!Op)
+    return false;
+  if (llvm::isa<VisitOp, CallOp>(Op)) {
+    if (schir_common::isPlaceholder(V.getType()) ||
+        llvm::isa<StoreType>(V.getType()))
+      return false;
+    if (auto QT = llvm::dyn_cast<QualType>(V.getType());
+        QT && QT.isReference())
+      return false;
+  } else if (!llvm::isa<ConstructOp>(Op)) {
+    return false;
+  }
+  if (!V.hasOneUse())
+    return false;
+  mlir::OpOperand& Use = *V.use_begin();
+  // Require the capture to directly follow Op to maintain evaluation order.
+  return isCapture(Use) && Use.getOwner() == Op->getNextNode();
+}
+
+// Get the type that Arg is captured as: its type if it is a cast_arg,
+// otherwise the type without cvref qualifiers.
+static mlir::Type getCapturedType(mlir::Value Arg) {
+  if (Arg.getDefiningOp<nbdl_spec::CastArgOp>())
+    return Arg.getType();
+  return nbdl_spec::removeCVRef(Arg.getType());
+}
+
+// Return true if capturing Arg copies it.
+static bool isCaptureCopy(mlir::Value Arg) {
+  auto QT = llvm::dyn_cast<nbdl_spec::QualType>(getCapturedType(Arg));
+  return !(QT && QT.isReference());
+}
+
+// Verify that Op copies no stable struct that it captures.
+static llvm::LogicalResult verifyCaptures(mlir::Operation* Op) {
+  for (mlir::OpOperand& Operand : getCaptureArgs(Op)) {
+    mlir::Value Arg = Operand.get();
+    if (isStableObject(getCapturedType(Arg)) && isCaptureCopy(Arg) &&
+        !nbdl_spec::isPureCapture(Arg))
+      return Op->emitOpError("cannot copy a stable struct: ")
+        << Arg.getType();
+  }
+  return llvm::success();
 }
 
 llvm::LogicalResult nbdl_spec::DefineStructOp::verify() {
@@ -409,6 +496,22 @@ llvm::LogicalResult nbdl_spec::ConstructOp::verify() {
   if (schir_common::isPlaceholder(getResult().getType()) &&
       getArgs().size() != 1)
     return emitOpError("expecting a single init-arg to infer the type from");
+  return verifyCaptures(*this);
+}
+
+llvm::LogicalResult nbdl_spec::ContOp::verify() {
+  return verifyCaptures(*this);
+}
+
+llvm::LogicalResult nbdl_spec::ReturnOp::verify() {
+  return verifyCaptures(*this);
+}
+
+llvm::LogicalResult nbdl_spec::AssignOp::verify() {
+  for (mlir::Value Operand : {getDest(), getSrc()})
+    if (isStableObject(Operand.getType()))
+      return emitOpError("cannot assign a stable struct: ")
+        << Operand.getType();
   return llvm::success();
 }
 
@@ -563,9 +666,10 @@ bool nbdl_spec::CppType::isLegalCastArgTo(mlir::Type To) const {
 }
 
 bool nbdl_spec::StructType::isLegalCastArgTo(mlir::Type To) const {
-  // S -> qual<S, P>
+  // S -> qual<S, P> where a stable S is only cast to a reference.
   if (auto ToQT = llvm::dyn_cast<QualType>(To)) {
-    return ToQT.getUnqualifiedType() == *this;
+    return ToQT.getUnqualifiedType() == *this &&
+           (!getStable() || ToQT.isReference());
   }
   return false;
 }
@@ -576,14 +680,21 @@ bool nbdl_spec::QualType::isLegalCastArgTo(mlir::Type To) const {
   if (auto ToQT = llvm::dyn_cast<QualType>(To);
       ToQT && ToQT.getUnqualifiedType() == getUnqualifiedType()) {
     if (!ToQT.isReference())
-      return true;
+      return !isStableStruct(getUnqualifiedType());
     return (!getIsConst() || ToQT.getIsConst()) &&
            (!getIsVolatile() || ToQT.getIsVolatile());
+  }
+  // qual<T, Q> -> T where a stable T is never copied.
+  if (To == getUnqualifiedType()) {
+    return !isStableStruct(To);
   }
   return false;
 }
 
 llvm::LogicalResult nbdl_spec::CastArgOp::verify() {
+  for (mlir::Type T : {getValue().getType(), getResult().getType()})
+    if (llvm::isa<StoreType>(T))
+      return emitOpError("expecting a type that is not a store: ") << T;
   if (!isValidCastArg(getValue().getType(), getResult().getType()))
     return emitOpError("invalid cast from ") << getValue().getType()
       << " to " << getResult().getType();

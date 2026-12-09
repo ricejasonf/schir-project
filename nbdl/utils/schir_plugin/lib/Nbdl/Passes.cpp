@@ -723,11 +723,13 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
       return false;
     if (ArgT == ParamT || needsResolveT(ParamT))
       return true;
-    // store<T> -> T
-    if (!isa<nbdl_spec::StoreType>(ParamT) && getSingleAltT(ArgT) == ParamT)
-      return true;
+    // store<T> -> T where a stable T is never copied.
+    if (!isa<nbdl_spec::StoreType>(ParamT) &&
+        getSingleAltT(ArgT) == ParamT)
+      return !nbdl_spec::isStableStruct(ParamT);
     // {mlir} -> store<{mlir}>
-    if (!isa<nbdl_spec::StoreType>(ArgT) && getSingleAltT(ParamT) == ArgT)
+    if (!isa<nbdl_spec::StoreType>(ArgT) &&
+        getSingleAltT(ParamT) == ArgT)
       return true;
     // Unwrap a store argument before checking the cast.
     if (isa<nbdl_spec::StoreType>(ArgT))
@@ -735,14 +737,15 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     return ArgT && nbdl_spec::isValidCastArg(ArgT, ParamT);
   }
 
-  // Get the const type of an argument of type T or null if T has none.
+  // Get the const lvalue reference type of an argument of type T or null
+  // if T has none.
   static mlir::Type getConstArgT(mlir::Type T) {
     if (isa<nbdl_spec::CppType, nbdl_spec::StructType>(T))
       return nbdl_spec::QualType::get(T.getContext(), T,
-          /*IsConst=*/true, /*IsVolatile=*/false, nbdl_spec::RefKind::None);
+          /*IsConst=*/true, /*IsVolatile=*/false, nbdl_spec::RefKind::LValue);
     if (auto QT = dyn_cast<nbdl_spec::QualType>(T))
       return QT.withQualifiers(/*IsConst=*/true, QT.getIsVolatile(),
-                               nbdl_spec::RefKind::None);
+                               nbdl_spec::RefKind::LValue);
     return {};
   }
 

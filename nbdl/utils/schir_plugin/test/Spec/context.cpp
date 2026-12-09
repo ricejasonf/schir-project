@@ -27,7 +27,10 @@ namespace foo {
   (export-cpp
     point
     my_context
-    set_foo)
+    set_foo
+    counter_context
+    make_counter_context
+    remake_counter_context)
 
   (define-struct point ()
     (member: '.x 'int (init-args: 1))
@@ -55,6 +58,17 @@ namespace foo {
   (define-fn set_foo ((Ctx : (& my_context)) (Value : 'int)) -> ()
     (assign! (get (lift-store Ctx) '.foo) Value)
     (return))
+
+  (define-context counter_context ()
+    (define-member '.count 'int 3))
+
+  ; // Return a constructed context without copying or moving it.
+  (define-fn make_counter_context () -> (counter_context)
+    (return (construct counter_context)))
+
+  ; // Return a context from a visit without copying or moving it.
+  (define-fn remake_counter_context () -> (counter_context)
+    (return (visit make_counter_context)))
 
   (finalize-module)
 }
@@ -86,4 +100,9 @@ int main() {
                              void(foo::my_context&, int)>);
   foo::set_foo(ctx, 43);
   SCHIR_ASSERT(ctx.foo == 43);
+
+  foo::counter_context const& counter = foo::make_counter_context();
+  SCHIR_ASSERT(counter.count == 3);
+  foo::counter_context const& recounter = foo::remake_counter_context();
+  SCHIR_ASSERT(recounter.count == 3);
 }

@@ -88,13 +88,11 @@ int read(counter const& C) {
 
 ; // Pass a value without mut! to const reference and value parameters.
 ; // CHECK-LABEL: func.func @"::foo::observe_twice"
-; // CHECK: [[CONST:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
-; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"foo::counter">, const>
-; // CHECK-NEXT: [[REF:%[0-9]+]] = "nbdl.cast_arg"([[CONST]])
+; // CHECK: [[REF:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
 ; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"foo::counter">, const, lvalue_ref>
 ; // CHECK-NEXT: func.call @"::foo::observe"([[REF]])
 ; // CHECK: [[CONST:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
-; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"foo::counter">, const>
+; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"foo::counter">, const, lvalue_ref>
 ; // CHECK-NEXT: [[COPY:%[0-9]+]] = "nbdl.cast_arg"([[CONST]])
 ; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"foo::counter">>
 ; // CHECK-NEXT: func.call @"::foo::observe_copy"([[COPY]])
