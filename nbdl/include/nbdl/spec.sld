@@ -106,6 +106,7 @@
         ((or (string? T) (symbol? T)) (nbdl_spec_cpp_alias_type T))
         ((named-struct? T) (named-struct->type T Loc))
         ((type? T) T)
+        ((uncallable? T) (%uncallable-error Loc T))
         (Loc (error-with-loc Loc Message T))
         (else (error Message T))))
 
@@ -458,6 +459,12 @@
       (Message uncallable-message)
       (Name uncallable-name))
 
+    ;; Raise the error of the uncallable X at the optional location Loc.
+    (define (%uncallable-error Loc X)
+      (if Loc
+        (error-with-loc Loc (uncallable-message X) (uncallable-name X))
+        (error (uncallable-message X) (uncallable-name X))))
+
     ;; Create the symbol name for a match-fn.
     ;; Suffix the name of a match-fn exported to C++ so it is
     ;; distinct from the name of its wrapper. (see define-match-fn)
@@ -587,9 +594,7 @@
          (Fn (build-func-name Expr)))
         ((named-struct? Expr)
          (Fn (build-struct-name Loc Expr)))
-        ((uncallable? Expr)
-         (error-with-loc Loc (uncallable-message Expr)
-                         (uncallable-name Expr)))
+        ((uncallable? Expr) (%uncallable-error Loc Expr))
         ((discarded-loc Expr)
          => (lambda (DiscardLoc)
               (error-with-loc Loc "value is discarded and cannot be used"
@@ -714,6 +719,7 @@
                             Value)))))))
         ((%cpp-or-type? X)
          (apply nbdl_spec_qual_type Loc (%cpp-or-type X Loc) Quals))
+        ((uncallable? X) (%uncallable-error Loc X))
         (else
           (error-with-loc Loc "invalid cast operand: {}" X))))
 
@@ -911,6 +917,10 @@
         Attrs)
       (if (memq 'stable Attrs) #t #f))
 
+    ;; Create the value bound to the name of a struct in its own body.
+    (define (%own-struct-name Name)
+      (make-uncallable "cannot use a struct in its own definition: {}" Name))
+
     ;; Define a struct where each key is a member name.
     ;; Give either every formal a type as (Formal : Type) or none.
     ;; Give an optional (attrs: Attr ...) before the members where
@@ -943,23 +953,27 @@
                                    (%export-cpp-name? 'Name)
                                    Stable))
                            '()
-                           (lambda (Self)
-                             (%struct-init-hook Self KeyN TypenameN
-                                                InitStoreNN ...)
-                             ...
-                             (return))))))
+                           (lambda (SelfArg)
+                             (let* ((Self SelfArg)
+                                    (Name (%own-struct-name 'Name)))
+                               (%struct-init-hook SelfArg KeyN TypenameN
+                                                  InitStoreNN ...)
+                               ...
+                               (return)))))))
              (%make-struct
                (syntax-source-loc Name)
                'Name
                (list (%cpp-or-type Types (syntax-source-loc Types)) ...)
                Stable
                InitFn
-               (lambda (Self Formals ...)
-                 (list
-                   (list KeyN
-                         (construct TypenameN InitArgsNN ...)
-                         (syntax-source-loc KeyN))
-                   ...))))))
+               (lambda (SelfArg Formals ...)
+                 (let* ((Self SelfArg)
+                        (Name (%own-struct-name 'Name)))
+                   (list
+                     (list KeyN
+                           (construct TypenameN InitArgsNN ...)
+                           (syntax-source-loc KeyN))
+                     ...)))))))
         ((define-struct Name ((Formals : Types) ...)
            (attrs: Attrs ...)
            (member: MemberArgsN ...) ...)

@@ -13,6 +13,11 @@
 namespace foo {
 struct plain_self;
 struct stable_self;
+struct own_arg;
+struct own_ref;
+struct own_type;
+struct own_hook;
+struct own_self;
 
 // Keep a reference to an app.
 template <typename App>
@@ -44,5 +49,63 @@ namespace foo {
 (define-context stable_self ()
   (self: App)
   (member: '.x "foo::holder<foo::stable_self>" (init-args: App)))
+}
+
+// Use the name of a struct as a value in its own init args.
+// expected-error@+7 {{cannot use a struct in its own definition: own_arg}}
+// expected-note@* {{error raised here}}
+#pragma schir_scheme
+{
+(import (nbdl spec) (nbdl spec context))
+(export-cpp own_arg)
+(define-context own_arg ()
+  (member: '.x "foo::holder<foo::own_arg>" (init-args: own_arg)))
+}
+
+// Cast the name of a struct to a reference in its own init args.
+// expected-error@+7 {{cannot use a struct in its own definition: own_ref}}
+// expected-note@* {{error raised here}}
+#pragma schir_scheme
+{
+(import (nbdl spec) (nbdl spec context))
+(export-cpp own_ref)
+(define-context own_ref ()
+  (member: '.x "foo::holder<foo::own_ref>" (init-args: (& own_ref))))
+}
+
+// Use the name of a struct as a type in its own init args.
+// expected-error@+8 {{cannot use a struct in its own definition: own_type}}
+// expected-note@* {{error raised here}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(export-cpp own_type)
+(define-struct own_type ()
+  (member: '.x 'int
+           (init-args: (construct own_type))))
+}
+
+// Use the name of a struct in a hook of its own member.
+// expected-error@+8 {{cannot use a struct in its own definition: own_hook}}
+// expected-note@* {{error raised here}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(export-cpp own_hook)
+(define-struct own_hook ()
+  (member: '.x 'int (init-args: 0)
+           (init-store: (lambda (X Ctx) (visit 'foo::take own_hook)))))
+}
+
+// Use a self: binding named like the struct itself.
+// expected-error@+8 {{cannot use a struct in its own definition: own_self}}
+// expected-note@* {{error raised here}}
+#pragma schir_scheme
+{
+(import (nbdl spec) (nbdl spec context))
+(export-cpp own_self)
+(define-context own_self ()
+  (self: own_self)
+  (member: '.x "foo::holder<foo::own_self>" (init-args: (& own_self))))
 }
 }  // namespace foo
