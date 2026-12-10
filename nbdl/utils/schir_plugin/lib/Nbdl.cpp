@@ -531,20 +531,23 @@ void nbdl_spec_qual_cpp_alias_type(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateAny<mlir::Type>(Result));
 }
 
-// Create a !nbdl.qual type from a !nbdl.struct type and
-// qualifier symbols: const, volatile, and lvalue_ref or rvalue_ref.
-// (qual-struct-type type qualifier ...)
-void nbdl_spec_qual_struct_type(schir::Context& C, schir::ValueRefs Args) {
-  if (Args.empty())
+// Create a !nbdl.qual type from Type.
+// (nbdl_spec_qual_type Loc Type Qualifier1 ...)
+void nbdl_spec_qual_type(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() < 2)
     return C.RaiseError("invalid arity");
-  auto StructT = dyn_cast_or_null<nbdl_spec::StructType>(
-      schir::any_cast<mlir::Type>(Args[0]));
+  schir::SourceLocation Loc = Args[0].getSourceLocation();
+  mlir::Type T = schir::any_cast<mlir::Type>(Args[1]);
+  // Replace the qualifiers of a qualified type.
+  if (auto QT = dyn_cast_or_null<nbdl_spec::QualType>(T))
+    T = QT.getUnqualifiedType();
+  auto StructT = dyn_cast_or_null<nbdl_spec::StructType>(T);
   if (!StructT)
-    return C.RaiseError("expecting a !nbdl.struct type: {}", Args[0]);
+    return C.RaiseError(Loc, "expecting a !nbdl.struct type: {}", Args[1]);
   bool IsConst = false;
   bool IsVolatile = false;
   nbdl_spec::RefKind Ref = nbdl_spec::RefKind::None;
-  for (schir::Value Arg : Args.drop_front()) {
+  for (schir::Value Arg : Args.drop_front(2)) {
     llvm::StringRef Qual = Arg.getStringRef();
     if (Qual == "const" && !IsConst)
       IsConst = true;
@@ -555,7 +558,7 @@ void nbdl_spec_qual_struct_type(schir::Context& C, schir::ValueRefs Args) {
     else if (Qual == "rvalue_ref" && Ref == nbdl_spec::RefKind::None)
       Ref = nbdl_spec::RefKind::RValue;
     else
-      return C.RaiseError("unexpected qualifier: {}", Arg);
+      return C.RaiseError(Loc, "unexpected qualifier: {}", Arg);
   }
   mlir::Type Result = nbdl_spec::QualType::get(
       C.MLIRContext.get(), StructT, IsConst, IsVolatile, Ref);

@@ -8,7 +8,6 @@
 #include <nbdl/spec.hpp>
 
 #ifdef TEST_TYPES
-// expected-note@* 2 {{error raised here}}
 // expected-error@+5 {{expecting a !nbdl.struct type}}
 #pragma schir_scheme
 {

@@ -52,8 +52,8 @@
       (load-builtin "nbdl_spec_qual_cpp_alias_type"))
     (define nbdl_spec_struct_type
       (load-builtin "nbdl_spec_struct_type"))
-    (define nbdl_spec_qual_struct_type
-      (load-builtin "nbdl_spec_qual_struct_type"))
+    (define nbdl_spec_qual_type
+      (load-builtin "nbdl_spec_qual_type"))
     (define nbdl_spec_struct_self_type
       (load-builtin "nbdl_spec_struct_self_type"))
     (define nbdl_spec_struct_member_types
@@ -82,25 +82,19 @@
       (nbdl_spec_qual_cpp_alias_type Typename))
 
     ;; Create a !nbdl.qual type of an lvalue reference to
-    ;; a named-struct or !nbdl.struct type.
+    ;; a named-struct or !nbdl.struct type, or cast a value
+    ;; to an lvalue reference to its struct.
     (define-syntax &
       (syntax-rules ()
-        ((& T) (%qual-struct (syntax-source-loc T) T 'lvalue_ref))))
+        ((& T) (%qual-cast (syntax-source-loc T) T 'lvalue_ref))))
 
     ;; Create a !nbdl.qual type of a const lvalue reference to
-    ;; a named-struct or !nbdl.struct type.
+    ;; a named-struct or !nbdl.struct type, or cast a value
+    ;; to a const lvalue reference to its struct.
     (define-syntax const&
       (syntax-rules ()
         ((const& T)
-         (%qual-struct (syntax-source-loc T) T 'const 'lvalue_ref))))
-
-    ;; Create a !nbdl.qual type of a named-struct or !nbdl.struct type
-    ;; with qualifier symbols, raising errors at Loc.
-    (define (%qual-struct Loc T . Quals)
-      (define StructT (%cpp-or-type T Loc))
-      (if (struct-type? StructT)
-        (apply nbdl_spec_qual_struct_type StructT Quals)
-        (error-with-loc Loc "expecting a !nbdl.struct type: {}" T)))
+         (%qual-cast (syntax-source-loc T) T 'const 'lvalue_ref))))
 
     ;; Lift a string-like or named-struct to its type
     ;; or return the mlir type as is.
@@ -114,6 +108,10 @@
         ((type? T) T)
         (Loc (error-with-loc Loc Message T))
         (else (error Message T))))
+
+    ;; Return true if %cpp-or-type accepts T.
+    (define (%cpp-or-type? T)
+      (or (string? T) (symbol? T) (named-struct? T) (type? T)))
 
     ;; Create the !nbdl.tag of the type of a C++ constexpr value
     ;; or of an mlir type.
@@ -688,6 +686,36 @@
           (attributes:)
           (result-types: (%cpp-or-type Typename Loc))
           )))
+
+    ;; Build a nbdl.cast_arg of Value to the type Type.
+    (define (build-cast-arg Loc Type Value)
+      (result
+        (create-op "nbdl.cast_arg"
+          (loc: Loc)
+          (operands: Value)
+          (attributes:)
+          (result-types: Type))))
+
+    ;; Cast the value or expr X to its struct type with qualifier symbols,
+    ;; or create the !nbdl.qual type of the named-struct or !nbdl.struct
+    ;; type X, raising errors at Loc.
+    (define (%qual-cast Loc X . Quals)
+      (cond
+        ((or (value? X) (expr? X))
+         (%expr Loc
+                (lambda (Loc_ Fn)
+                  (%match-expr
+                    Loc_ X
+                    (lambda (Value)
+                      (Fn (build-cast-arg
+                            Loc_
+                            (apply nbdl_spec_qual_type
+                                   Loc_ (get-type Value) Quals)
+                            Value)))))))
+        ((%cpp-or-type? X)
+         (apply nbdl_spec_qual_type Loc (%cpp-or-type X Loc) Quals))
+        (else
+          (error-with-loc Loc "invalid cast operand: {}" X))))
 
     (define (construct-aux Loc Typename InitArgExprs)
       (%expr

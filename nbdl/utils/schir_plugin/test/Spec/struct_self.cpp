@@ -18,6 +18,15 @@ namespace {
 namespace foo {
 struct plain;
 struct chat_app;
+struct ref_app;
+struct const_ref_app;
+
+// Keep a reference to an app.
+template <typename App>
+struct holder {
+  App& app;
+  explicit holder(App& App_) : app(App_) { }
+};
 
 // Record the address of the struct in a member.
 struct attach_t {
@@ -36,7 +45,7 @@ namespace foo {
 {
   (import (nbdl spec) (nbdl spec context))
 
-  (export-cpp plain chat_app)
+  (export-cpp plain chat_app ref_app const_ref_app)
 
   ; // Use self: in a hook of a struct that is not stable.
   (define-struct plain ((X : 'int))
@@ -53,6 +62,17 @@ namespace foo {
              (init-store: (lambda (Ptr Ctx)
                             (visit 'foo::attach (mut! Ptr) (mut! App))))))
 
+  ; // Capture a reference to the self: binding in init args.
+  (define-context ref_app ()
+    (self: App)
+    (member: '.holder "foo::holder<foo::ref_app>" (init-args: (& App))))
+
+  ; // Capture a const reference to the self: binding in init args.
+  (define-context const_ref_app ()
+    (self: App)
+    (member: '.holder "foo::holder<foo::const_ref_app const>"
+             (init-args: (const& App))))
+
   (finalize-module)
 }
 }  // namespace foo
@@ -65,4 +85,10 @@ int main() {
 
   foo::chat_app App;
   SCHIR_ASSERT(App.ptr == &App);
+
+  foo::ref_app RefApp;
+  SCHIR_ASSERT(&RefApp.holder.app == &RefApp);
+
+  foo::const_ref_app ConstRefApp;
+  SCHIR_ASSERT(&ConstRefApp.holder.app == &ConstRefApp);
 }
