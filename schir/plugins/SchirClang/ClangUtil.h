@@ -88,7 +88,6 @@ clang::ExprResult ParseExpression(clang::Parser& P, schir::SchirScheme& HS,
   return Result;
 }
 
-// FIXME Weird error assuming missing > to match nonexistant < (I guess.)
 clang::TypeResult ParseTypeName(clang::Parser& P, schir::SchirScheme& HS,
                                 llvm::BumpPtrAllocator& LexerSpellings,
                                 schir::SourceLocation Loc,
@@ -234,12 +233,12 @@ schir::Value EvalStringViewExpr(clang::Parser& P, schir::SchirScheme& HS,
 
 // Print the canonical type with cvref qualifiers stripped.
 // Note that anonymous namespace information is also lost.
-std::string TypeToString(clang::QualType QT) {
+std::string TypeToString(clang::ASTContext const& Context,
+                         clang::QualType QT) {
   QT = QT.getCanonicalType()
          .getNonReferenceType()
          .getUnqualifiedType();
-  clang::LangOptions LO;
-  clang::PrintingPolicy PP(LO);
+  clang::PrintingPolicy PP = Context.getPrintingPolicy();
   PP.PrintAsCanonical = true;
   PP.SuppressUnwrittenScope = true;
   PP.SuppressTagKeyword = true;

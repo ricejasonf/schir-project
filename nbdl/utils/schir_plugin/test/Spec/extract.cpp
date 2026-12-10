@@ -83,7 +83,7 @@ inline int dec(int N) { return N - 1; }
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
 ; // CHECK: "nbdl.construct"()
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
-(define-fn extract_two ((B : 'int) (I : 'int) (F : 'float))
+(define-fn extract_two ((B : 'bool) (I : 'int) (F : 'float))
     -> (!nbdl.unknown)
   (return (extract (yield)
             (match-if B (visit yield I) (visit yield F)))))

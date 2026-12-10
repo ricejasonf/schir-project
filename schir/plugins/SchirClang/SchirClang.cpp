@@ -646,7 +646,7 @@ std::string SchirClang::ExprType(schir::SourceLocation Loc,
     return {};
   }
 
-  return schir_clang::TypeToString(QT);
+  return schir_clang::TypeToString(Parser.getActions().getASTContext(), QT);
 }
 
 std::string SchirClang::ParseType(schir::SourceLocation Loc,
@@ -675,7 +675,7 @@ std::string SchirClang::ParseType(schir::SourceLocation Loc,
     Quals->IsLValueRef = QT->isLValueReferenceType();
     Quals->IsRValueRef = QT->isRValueReferenceType();
   }
-  return schir_clang::TypeToString(QT);
+  return schir_clang::TypeToString(Parser.getActions().getASTContext(), QT);
 }
 
 void SchirClang::WriteLexer(schir::SourceLocation Loc, llvm::StringRef Str) {

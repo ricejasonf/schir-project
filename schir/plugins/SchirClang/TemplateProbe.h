@@ -13,7 +13,8 @@ namespace schir_clang {
 // onto the front of Binding's value. C++ Types and other qualified
 // names are converted to symbols.
 static void
-ProcessTemplateArgs(std::vector<std::string>& TemplateResults,
+ProcessTemplateArgs(clang::ASTContext const& Context,
+                    std::vector<std::string>& TemplateResults,
                     llvm::ArrayRef<clang::TemplateArgument> TemplateArgs) {
   llvm::SmallVector<schir::Value, 8> Values;
   auto VisitTA = [&](this auto&& Self,
@@ -21,7 +22,7 @@ ProcessTemplateArgs(std::vector<std::string>& TemplateResults,
     switch (TA.getKind()) {
     case clang::TemplateArgument::Type: {
         // Convert the type into a string of a fully qualified name.
-        std::string TypeStr = TypeToString(TA.getAsType());
+        std::string TypeStr = TypeToString(Context, TA.getAsType());
         TemplateResults.push_back(TypeStr);
         break;
       }
@@ -88,7 +89,8 @@ void RunTemplateProbe(llvm::SmallVectorImpl<std::vector<std::string>>& Results,
   for (clang::ClassTemplateSpecializationDecl* Spec :
        TemplateDecl->specializations()) {
     Results.push_back({});
-    ProcessTemplateArgs(Results.back(), Spec->getTemplateArgs().asArray());
+    ProcessTemplateArgs(Spec->getASTContext(), Results.back(),
+                        Spec->getTemplateArgs().asArray());
   }
 }
 

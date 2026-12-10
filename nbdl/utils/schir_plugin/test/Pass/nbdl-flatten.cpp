@@ -258,7 +258,7 @@ struct nbdl::get_impl<foo::keyed> {
 ; // Overload typenames are canonicalized.
 ; // CHECK-LABEL: @test_inline_match_canonical(
 ; // CHECK: [[TEXT:%[0-9]+]] = "nbdl.get"
-; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"std::{{basic_string<char, std::char_traits<char>, std::allocator<char> >|string}}">>
+; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"std::{{basic_string<char, std::char_traits<char>, std::allocator<char>>|string}}">>
 ; // CHECK-NOT: "nbdl.match"
 ; // CHECK: [[VISIT0:%[0-9]+]] = "nbdl.visit"(%arg{{[0-9]+}}, [[TEXT]])
 ; // CHECK-NEXT: "nbdl.discard"([[VISIT0]])

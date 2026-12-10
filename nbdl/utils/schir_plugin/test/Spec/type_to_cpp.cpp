@@ -48,7 +48,7 @@ struct bar { };
 ; // Nbdl
 ; // CHECK: !nbdl.cpp<"foo::bar<int>">
 (check-type->cpp "!nbdl.cpp<\"::foo::bar<int>\">")
-; // CHECK-NEXT: !nbdl.cpp<"std::{{basic_string_view<char, std::char_traits<char> >|string_view}}">
+; // CHECK-NEXT: !nbdl.cpp<"std::{{basic_string_view<char, std::char_traits<char>>|string_view}}">
 (check-bijective "!nbdl.string" "::std::string_view")
 
 ; // Builtin (Depends on nbdl)
@@ -77,10 +77,10 @@ struct bar { };
 (check-bijective "!geomalg.blade<0>" "::geomalg::blade<0>")
 ; // CHECK-NEXT: !nbdl.cpp<"geomalg::blade<7>">
 (check-bijective "!geomalg.blade<7>" "::geomalg::blade<7>")
-; // CHECK-NEXT: !nbdl.cpp<"geomalg::multivector<geomalg::blade<1>, geomalg::blade<2>, geomalg::blade<4> >">
+; // CHECK-NEXT: !nbdl.cpp<"geomalg::multivector<geomalg::blade<1>, geomalg::blade<2>, geomalg::blade<4>>">
 (check-bijective "!geomalg.multivector<<1>, <2>, <4>>"
                  "::geomalg::multivector<::geomalg::blade<1>, ::geomalg::blade<2>, ::geomalg::blade<4>>")
-; // CHECK-NEXT: !nbdl.cpp<"geomalg::unit_vector<geomalg::blade<1>, geomalg::blade<2> >">
+; // CHECK-NEXT: !nbdl.cpp<"geomalg::unit_vector<geomalg::blade<1>, geomalg::blade<2>>">
 (check-bijective "!geomalg.unit_vector<<1>, <2>>"
                  "::geomalg::unit_vector<::geomalg::blade<1>, ::geomalg::blade<2>>")
 

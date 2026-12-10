@@ -27,10 +27,10 @@ T default_construct() { return T{}; }
   (assert-equal (expr->type "mstd::tuple<>{}")
                 'mstd::tuple<>)
   (assert-equal (expr->type "mstd::tuple<mstd::tuple<>>{}")
-                '|mstd::tuple<mstd::tuple<> >|)
+                '|mstd::tuple<mstd::tuple<>>|)
   (assert-equal (expr->type "mstd::tuple<foo, baz, int>{}")
                 '|mstd::tuple<foo::bar::foo, foo::bar::baz, int>|)
   (assert-equal (expr->type "mstd::tuple<foo, baz, mstd::tuple<int>>{}")
-              '|mstd::tuple<foo::bar::foo, foo::bar::baz, mstd::tuple<int> >|)
+              '|mstd::tuple<foo::bar::foo, foo::bar::baz, mstd::tuple<int>>|)
 } // pragma schir_scheme
 } // namespace foo::bar
