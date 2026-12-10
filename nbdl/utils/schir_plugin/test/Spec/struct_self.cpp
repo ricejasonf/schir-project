@@ -20,6 +20,11 @@ struct plain;
 struct chat_app;
 struct ref_app;
 struct const_ref_app;
+struct msg_app;
+
+struct select_room {
+  int room_id;
+};
 
 // Keep a reference to an app.
 template <typename App>
@@ -36,6 +41,15 @@ struct attach_t {
   }
 };
 inline constexpr attach_t attach{};
+
+// Keep a reference to an app and send it messages.
+template <typename App>
+struct sender {
+  App& app;
+  explicit sender(App& App_) : app(App_) { }
+
+  void select(int Id) const { send_message(app, select_room{Id}); }
+};
 }  // namespace foo
 }  // namespace
 
@@ -45,7 +59,7 @@ namespace foo {
 {
   (import (nbdl spec) (nbdl spec context))
 
-  (export-cpp plain chat_app ref_app const_ref_app)
+  (export-cpp plain chat_app ref_app const_ref_app msg_app send_message)
 
   ; // Use self: in a hook of a struct that is not stable.
   (define-struct plain ((X : 'int))
@@ -73,6 +87,24 @@ namespace foo {
     (member: '.holder "foo::holder<foo::const_ref_app const>"
              (init-args: (const& App))))
 
+  ; // Set the selected room for a message.
+  (define-match-fn on_select (Selected Msg)
+    (assign! Selected (get Msg '.room_id)))
+
+  ; // Keep a reference in a member that sends messages from C++, and
+  ; // register a listener from a hook.
+  (define-context msg_app ()
+    (self: App)
+    (member: '.selected 'int (init-args: 0)
+             (init-store: (lambda (Selected Ctx)
+                            (listen 'foo::select_room Selected on_select))))
+    (member: '.sender "foo::sender<foo::msg_app>" (init-args: (& App))))
+
+  (define-fn send_message ((App : (& msg_app)) (Msg : 'foo::select_room))
+             -> ()
+    (notify (lift-store App) (lift-store Msg))
+    (return))
+
   (finalize-module)
 }
 }  // namespace foo
@@ -91,4 +123,8 @@ int main() {
 
   foo::const_ref_app ConstRefApp;
   SCHIR_ASSERT(&ConstRefApp.holder.app == &ConstRefApp);
+
+  foo::msg_app MsgApp;
+  MsgApp.sender.select(3);
+  SCHIR_ASSERT(MsgApp.selected == 3);
 }
