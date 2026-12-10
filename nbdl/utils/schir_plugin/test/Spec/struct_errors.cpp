@@ -34,12 +34,12 @@
   (member: '.x 'int (init-args: 2)))
 }
 
-// expected-error@+16 {{operation failed verification}}
-// expected-note@+15 {{'nbdl.define_struct' op expecting only members in the body: nbdl.construct}}
+// expected-error@+17 {{operation failed verification}}
+// expected-note@+16 {{'nbdl.define_struct' op expecting only members in the body: nbdl.construct}}
 #pragma schir_scheme
 {
 (import (nbdl spec)
-        (only (schir base) current-source-loc list)
+        (only (schir base) current-source-loc list source-loc)
         (only (schir mlir) create-op result))
 (define (build-int)
   (result (create-op "nbdl.construct"
@@ -50,7 +50,9 @@
 (make-struct (current-source-loc) "struct_with_body_op" '()
   (lambda (Self)
     (define V (build-int))
-    (list (list '.a V) (list '.b V))))
+    (define A '.a)
+    (define B '.b)
+    (list (list A V (source-loc A)) (list B V (source-loc B)))))
 }
 
 // expected-error@+5 {{expecting a store as the root of a path (see lift-store)}}

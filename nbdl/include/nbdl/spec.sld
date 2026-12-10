@@ -809,14 +809,16 @@
                (Type => (lambda (Member) (visit Fn Member Ctx)))))))))
 
     ;; Build the nbdl.define_member of a struct member
-    ;; (Key Value) or (Key Value KeyLoc) where Key is a member name.
+    ;; (Key Value KeyLoc) where Key is a member name.
     (define (%struct-member Loc Member)
-      (unless (and (pair? Member) (pair? (cdr Member)))
-        (error-with-loc Loc "expecting (Key Value) as a struct member: {}"
+      (unless (and (pair? Member) (pair? (cdr Member))
+                   (pair? (cddr Member)) (null? (cdr (cddr Member))))
+        (error-with-loc Loc
+                        "expecting (Key Value KeyLoc) as a struct member: {}"
                         Member))
       (let ((Key (car Member))
             (Value (cadr Member))
-            (KeyLoc (if (pair? (cddr Member)) (caddr Member) Loc)))
+            (KeyLoc (caddr Member)))
         (unless (member-name-literal? Key)
           (error-with-loc KeyLoc
                           "expecting a member name as a struct key: {}" Key))
@@ -834,8 +836,8 @@
 
     ;; Define a struct named Name and return its named-struct.
     ;; Call MembersProc with the self argument and the init params to get
-    ;; a list of members (Key Value) or (Key Value KeyLoc) where each Key
-    ;; is a member name.
+    ;; a list of members (Key Value KeyLoc) where each Key is a member
+    ;; name.
     (define (%make-struct Loc Name InitParamTypes Stable InitFn MembersProc)
       (define Sym (%name->symbol Name))
       (define CppVisible (%export-cpp-name? Sym))

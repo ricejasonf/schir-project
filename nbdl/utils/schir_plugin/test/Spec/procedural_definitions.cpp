@@ -22,7 +22,7 @@ namespace foo {
 {
 (import (nbdl spec)
         (only (schir base) current-source-loc length list make-list map
-                           string-append string->symbol))
+                           source-loc string-append string->symbol))
 
 ; // Build definition names at runtime.
 (define (Name Suffix)
@@ -41,7 +41,7 @@ namespace foo {
     (make-list (length Keys) !nbdl.unknown)
     (lambda (Self . Params)
       (map (lambda (Key Param)
-             (list Key (construct 'int Param)))
+             (list Key (construct 'int Param) (source-loc Key)))
            Keys Params))))
 
 ; // Define a function with parameter types from a runtime list.

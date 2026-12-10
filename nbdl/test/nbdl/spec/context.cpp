@@ -16,7 +16,7 @@ namespace foo {
 #pragma schir_scheme
 {
   (import (nbdl spec) (nbdl spec context)
-          (only (schir base) cons current-source-loc list map))
+          (only (schir base) cons current-source-loc list map source-loc))
 
   (export-cpp
     point
@@ -39,7 +39,7 @@ namespace foo {
 
   ; // Declare members of a stable struct from a procedure.
   (define (counter-members . Keys)
-    (map (lambda (Key) (list Key (construct 'int 0))) Keys))
+    (map (lambda (Key) (list Key (construct 'int 0) (source-loc Key))) Keys))
 
   (define procedural_context
     (make-stable-struct
@@ -49,7 +49,7 @@ namespace foo {
       (lambda (Self Value)
         ; // Bind a local name that is not a member.
         (define Key '.local_key)
-        (cons (list Key (construct 'int Value))
+        (cons (list Key (construct 'int Value) (source-loc Key))
               (counter-members '.count_a '.count_b)))))
 
   (finalize-module)
