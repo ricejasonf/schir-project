@@ -48,7 +48,7 @@
                      (attributes:)
                      (result-types: (!cpp 'int)))))
 (make-struct (current-source-loc) "struct_with_body_op" '()
-  (lambda ()
+  (lambda (Self)
     (define V (build-int))
     (list (list '.a V) (list '.b V))))
 }

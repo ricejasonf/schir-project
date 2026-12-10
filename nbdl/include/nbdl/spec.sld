@@ -753,9 +753,9 @@
         (else (error "expecting a symbol or string as a name: {}" Name))))
 
     ;; Create a nbdl.define_struct as a top level operation whose body
-    ;; calls BodyProc with init params of the types ParamTypes, after its
-    ;; self argument, and whose init function is the named-fn InitFn
-    ;; unless it is #f.
+    ;; calls BodyProc with its self argument and init params of the types
+    ;; ParamTypes, and whose init function is the named-fn InitFn unless
+    ;; it is #f.
     (define (%define-struct-op Loc Name ParamTypes CppVisible Stable InitFn
                                BodyProc)
       (top-level-op
@@ -777,8 +777,7 @@
               (list (cons (nbdl_spec_struct_self_type SymName CppVisible
                                                       Stable)
                           ParamTypes)
-                    (lambda (Self . Params)
-                      (apply BodyProc Params)))))
+                    BodyProc)))
           (create-op*
             "nbdl.define_struct"
             Loc
@@ -834,13 +833,9 @@
                       (lambda (V) (build-cont KeyLoc V)))))))))
 
     ;; Define a struct named Name and return its named-struct.
-    ;; Take InitParamTypes as a list of the init param types, lifting
-    ;; string-likes to C++ types.
-    ;; Call MembersProc with the init params to get a list of members
-    ;; (Key Value) or (Key Value KeyLoc) where each Key is a member name.
-    ;; Mark the struct stable if Stable is true.
-    ;; Give the struct the init function of the named-fn InitFn unless it
-    ;; is #f.
+    ;; Call MembersProc with the self argument and the init params to get
+    ;; a list of members (Key Value) or (Key Value KeyLoc) where each Key
+    ;; is a member name.
     (define (%make-struct Loc Name InitParamTypes Stable InitFn MembersProc)
       (define Sym (%name->symbol Name))
       (define CppVisible (%export-cpp-name? Sym))
@@ -854,11 +849,11 @@
           CppVisible
           Stable
           InitFn
-          (lambda Params
+          (lambda (Self . Params)
             (for-each
               (lambda (Member)
                 (%struct-member Loc Member))
-              (apply MembersProc Params)))))
+              (apply MembersProc Self Params)))))
       (unless CppVisible
         (set! %lowerable-struct-ops
           (cons DefineStructOp %lowerable-struct-ops)))
@@ -890,13 +885,16 @@
     ;; Give either every formal a type as (Formal : Type) or none.
     ;; Give an optional (attrs: Attr ...) before the members where
     ;; the attribute stable marks the struct stable.
+    ;; Give an optional (self: Self) after it to bind Self to the struct
+    ;; under construction in the init args and init-store hooks.
     ;; Give a member an optional (init-store: Fn) after its init-args to
     ;; visit the match-fn or closure Fn with the store of the member and
     ;; the store of the struct once every member is constructed.
     (define-syntax define-struct
-      (syntax-rules (: attrs: member: init-args: init-store:)
+      (syntax-rules (: attrs: self: member: init-args: init-store:)
         ((define-struct Name ((Formals : Types) ...)
            (attrs: Attrs ...)
+           (self: Self)
            (member: KeyN TypenameN (init-args: InitArgsNN ...)
                     (init-store: InitStoreNN) ...) ...)
          (define Name
@@ -926,12 +924,23 @@
                (list (%cpp-or-type Types (syntax-source-loc Types)) ...)
                Stable
                InitFn
-               (lambda (Formals ...)
+               (lambda (Self Formals ...)
                  (list
                    (list KeyN
                          (construct TypenameN InitArgsNN ...)
                          (syntax-source-loc KeyN))
                    ...))))))
+        ((define-struct Name ((Formals : Types) ...)
+           (attrs: Attrs ...)
+           (member: MemberArgsN ...) ...)
+         (define-struct Name ((Formals : Types) ...) (attrs: Attrs ...)
+           (self: UnusedSelf)
+           (member: MemberArgsN ...) ...))
+        ((define-struct Name ((Formals : Types) ...)
+           (self: Self)
+           (member: MemberArgsN ...) ...)
+         (define-struct Name ((Formals : Types) ...) (attrs:) (self: Self)
+           (member: MemberArgsN ...) ...))
         ((define-struct Name ((Formals : Types) ...)
            (member: MemberArgsN ...) ...)
          (define-struct Name ((Formals : Types) ...) (attrs:)

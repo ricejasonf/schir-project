@@ -46,7 +46,7 @@ namespace foo {
       (current-source-loc)
       'procedural_context
       (list !nbdl.unknown)
-      (lambda (Value)
+      (lambda (Self Value)
         ; // Bind a local name that is not a member.
         (define Key '.local_key)
         (cons (list Key (construct 'int Value))

@@ -39,7 +39,7 @@ namespace foo {
 (define Point
   (make-struct (current-source-loc) (Name "point")
     (make-list (length Keys) !nbdl.unknown)
-    (lambda Params
+    (lambda (Self . Params)
       (map (lambda (Key Param)
              (list Key (construct 'int Param)))
            Keys Params))))
