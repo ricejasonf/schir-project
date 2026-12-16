@@ -24,10 +24,10 @@ void RunMangleFunc(Context& C, ValueRefs Args,
   if (Prefix.empty())
     return C.RaiseError("invalid prefix argument: {}", Args.front());
   Args = Args.drop_front();
-  schir::Mangler M(C);
+  schir::Mangler M;
   std::string Result = RunMangle(M, Prefix, Args.front());
   if (Result.empty())
-    return; // Error raised by Mangler
+    return C.RaiseError(M.getError());
   C.Cont(C.CreateString(Result));
 }
 

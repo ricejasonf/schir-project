@@ -125,24 +125,40 @@ OpGen::~OpGen() {
     LambdaScopes.pop_back();
 }
 
+// Raise the mangler error if mangling failed.
+static std::string handleMangleResult(schir::Context& Context,
+                                    schir::Mangler const& M,
+                                    std::string Result) {
+  if (Result.empty())
+    Context.RaiseError(M.getError());
+  return Result;
+}
+
 std::string OpGen::mangleModule(schir::Value NameSpec) {
-  return createMangler().mangleModule(schir::ManglePrefix, NameSpec);
+  schir::Mangler M;
+  return handleMangleResult(Context, M,
+                            M.mangleModule(schir::ManglePrefix, NameSpec));
 }
 
 std::string OpGen::mangleFunctionName(llvm::StringRef Name) {
   if (Name.empty())
     return mangleAnonymousId();
-  return createMangler().mangleFunction(getModulePrefix(), Name);
+  schir::Mangler M;
+  return handleMangleResult(Context, M,
+                            M.mangleFunction(getModulePrefix(), Name));
 }
 
 // Mangle a unique name in the current module.
 std::string OpGen::mangleAnonymousId() {
-  return createMangler().mangleAnonymousId(getModulePrefix(),
-                                           LambdaNameCount++);
+  schir::Mangler M;
+  return handleMangleResult(Context, M,
+      M.mangleAnonymousId(getModulePrefix(), LambdaNameCount++));
 }
 
 std::string OpGen::mangleVariable(schir::Value Name) {
-  return createMangler().mangleVariable(getModulePrefix(), Name);
+  schir::Mangler M;
+  return handleMangleResult(Context, M,
+                            M.mangleVariable(getModulePrefix(), Name));
 }
 
 mlir::ModuleOp OpGen::getModuleOp() {
@@ -1283,8 +1299,7 @@ OpGen::createTopLevelBindingInfo(Value Id) {
     return Result;
   }
 
-  schir::Mangler Mangler = createMangler();
-  std::string MangledNameStr = Mangler.mangleVariable(getModulePrefix(), S);
+  std::string MangledNameStr = mangleVariable(S);
   if (MangledNameStr.empty())
     return Result;
   MangledName = Context.CreateIdTableEntry(MangledNameStr);
@@ -1544,8 +1559,7 @@ mlir::Value OpGen::VisitIdentifier(Value Id) {
     if (!Context.GetRootEnvironment(SC ? SC->Env : Value()))
       return SetError("identifier is undefined in syntax closure: {}", S);
     // Default to the name of a global
-    schir::Mangler Mangler = createMangler();
-    std::string MangledName = Mangler.mangleVariable(getModulePrefix(), S);
+    std::string MangledName = mangleVariable(S);
     if (MangledName.empty())
       return Error();
     return createGlobal(Loc, MangledName);

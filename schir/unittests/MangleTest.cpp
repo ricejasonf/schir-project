@@ -16,7 +16,7 @@ namespace {
 
 TEST(MangleTest, mangleLibraryName) {
   auto Context = schir::Context();
-  auto Mangler = schir::Mangler(Context);
+  auto Mangler = schir::Mangler();
   auto mangle = [&](llvm::StringRef Name) {
     schir::Value Spec = Context.ParseLiteral(Name);
     return Mangler.mangleModule(schir::ManglePrefix, Spec);
@@ -31,11 +31,13 @@ TEST(MangleTest, mangleLibraryName) {
   EXPECT_EQ(mangle("(foo_bar3)"), "_SCHIRL8Sfoo_bar3");
   EXPECT_EQ(mangle("(rmrf *)"), "_SCHIRL4SrmrfLml");
   EXPECT_EQ(mangle("(foo_bar3 (woof))"), "");
+  EXPECT_EQ(Mangler.getError(),
+            "expected identifier or unsigned integer for name: (woof)");
 }
 
 TEST(MangleTest, parseModuleNameNode) {
   auto Context = schir::Context();
-  auto Mangler = schir::Mangler(Context);
+  auto Mangler = schir::Mangler();
 
   std::string MangledNameStr;
   auto mangle = [&](llvm::StringRef Name) {
@@ -100,7 +102,7 @@ TEST(MangleTest, parseModuleNameNode) {
 
 TEST(MangleTest, parseModuleNameNodeHexChar) {
   auto Context = schir::Context();
-  auto Mangler = schir::Mangler(Context);
+  auto Mangler = schir::Mangler();
 
   std::string MangledNameStr;
   auto mangle = [&](llvm::StringRef Name) {

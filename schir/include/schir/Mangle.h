@@ -13,8 +13,9 @@
 #ifndef LLVM_SCHIR_MANGLE_H
 #define LLVM_SCHIR_MANGLE_H
 
-#include "schir/Context.h"
 #include "schir/Value.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/Support/Casting.h"
@@ -89,14 +90,11 @@ class Mangler {
   using StringRef = llvm::StringRef;
   using Continuation = llvm::function_ref<std::string(Twine)>;
 
-  schir::Context& Context;
-  llvm::StringRef NameBuffer = {};
+  std::string Error;
 
-  template <typename ...Args>
-  std::string setError(Args... args) {
-    Context.RaiseError(args...);
-    return std::string{};
-  }
+  // Store the formatted error message and return an empty name.
+  std::string setError(llvm::StringRef Fmt,
+                       llvm::ArrayRef<Value> Values = {});
 
   // This continuation passing style with twines could easily have
   // been a preallocated string buffer.
@@ -114,9 +112,8 @@ class Mangler {
                            Value Name);
 
 public:
-  Mangler(schir::Context& C)
-    : Context(C)
-  { }
+  // Get the error message of the last failed mangle.
+  llvm::StringRef getError() const { return Error; }
 
   static bool isExternalVariable(llvm::StringRef ManglePrefix,
                                  llvm::StringRef ModulePrefix,

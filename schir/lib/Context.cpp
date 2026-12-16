@@ -847,10 +847,10 @@ void Context::CreateImportSet(Value Spec) {
       Module* M = cast<schir::Module>(Args[0]);
       C.Cont(new (*this) ImportSet(M));
     });
-    schir::Mangler Mangler(*this);
+    schir::Mangler Mangler;
     std::string ModuleNameStr = Mangler.mangleModule(schir::ManglePrefix, Spec);
     if (ModuleNameStr.empty())
-      return;
+      return RaiseError(Mangler.getError());
     Symbol* ModuleName = CreateSymbol(ModuleNameStr, Spec.getSourceLocation());
 
     // Insert a call to load_module for transitive imports.
@@ -1353,13 +1353,13 @@ void schir::initModuleNames(schir::Context& C, llvm::StringRef ModuleMangledName
                             ModuleInitListTy InitList) {
   Module* M = C.Modules[ModuleMangledName].get();
   assert(M && "module must be registered");
-  schir::Mangler Mangler(C);
+  schir::Mangler Mangler;
   for (ModuleInitListPairTy const& X : InitList) {
     Value Val = X.second;
     llvm::StringRef Id = X.first;
     std::string MangledName = Mangler.mangleVariable(ModuleMangledName, Id);
     if (MangledName.empty())
-      return;
+      return C.RaiseError(Mangler.getError());
     registerModuleVar(C, M, MangledName, Id);
     // Track valid values by their mangled names
     if (Val)

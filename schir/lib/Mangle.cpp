@@ -11,6 +11,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/ConvertUTF.h"
+#include "llvm/Support/raw_ostream.h"
 
 namespace {
 bool isSpecialChar(char c) {
@@ -51,11 +52,19 @@ bool parseCharHexCode(llvm::StringRef& Buf, uint32_t& CodePoint) {
 }
 
 namespace schir {
+std::string Mangler::setError(llvm::StringRef Fmt,
+                              llvm::ArrayRef<Value> Values) {
+  Error.clear();
+  llvm::raw_string_ostream OS(Error);
+  schir::format(OS, Fmt, Values);
+  return std::string{};
+}
+
 // Note the user calls mangleModule with the desired ManglePrefix.
 std::string Mangler::mangleModule(Twine Prefix, Value Spec) {
   if (isa<Empty>(Spec)) return Prefix.str();
   Pair* P = dyn_cast<Pair>(Spec);
-  if (!P) return setError("expected library name", Spec);
+  if (!P) return setError("expected library name: {}", Spec);
 
   auto Cont = [&](Twine Result) {
     return mangleModule(Result, P->Cdr);
@@ -98,7 +107,7 @@ std::string Mangler::mangleName(Continuation Cont, Twine Prefix,
     TempString = std::to_string(I);
     Str = llvm::StringRef(TempString);
   } else {
-    return setError("expected identifier or unsigned integer for name", Name);
+    return setError("expected identifier or unsigned integer for name: {}", Name);
   }
   return mangleName(Cont, Prefix, Str);
 }

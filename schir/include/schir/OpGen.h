@@ -184,10 +184,6 @@ public:
 
   schir::Context& getContext() { return Context; }
 
-  schir::Mangler createMangler() {
-    return Mangler(Context);
-  }
-
   // CheckError
   //  - Returns true if there is an error or exception
   //  - Builtins will have to check this to stop evaluation

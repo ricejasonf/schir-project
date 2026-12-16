@@ -276,8 +276,7 @@ protected:
       MangledName = Entry.MangledName->getStringRef();
     } else {
       // Default to the name of a global.
-      schir::Mangler Mangler = OpGen.createMangler();
-      MangledNameStr = Mangler.mangleVariable(OpGen.getModulePrefix(), P);
+      MangledNameStr = OpGen.mangleVariable(P);
       if (MangledNameStr.empty())
         return mlir::Value();
       MangledName = llvm::StringRef(MangledNameStr);
