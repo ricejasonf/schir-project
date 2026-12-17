@@ -93,10 +93,7 @@ struct int_sink {
   (return (is-zero Next)))
 
 ; // Visit Fn with 1 if N is even and 0 otherwise via two functions that
-; // visit each other. Declare is_odd so is_even may visit it before it
-; // is defined.
-(declare-match-fn is_odd)
-
+; // visit each other.
 (define-match-fn is_even (N Fn)
   (match-if (visit is_zero_i32 N)
     (visit Fn 1)

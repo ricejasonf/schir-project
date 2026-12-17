@@ -43,24 +43,6 @@ struct holder {
 (define-match-fn test_visit_child_stable_args (X Y Z Fn)
   (visit Fn (mut! X) Y (child-stable-mut! Z)))
 
-(write-nbdl-module)
-
-; // Write an unmarked operand as const and a mut! operand as is.
-; // CHECK-LABEL: inline void test_cpp_visit(auto&& arg_0, auto&& arg_1) {
-; // CHECK-NEXT: ::nbdl::match(arg_0, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_2) {
-; // CHECK-NEXT: auto&& get_3 = arg_2.count;
-; // CHECK-NEXT: ::nbdl::match(get_3, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_4) {
-; // CHECK-NEXT: arg_1(::std::forward_like<int const&>(arg_4));
-; // CHECK-LABEL: inline void test_cpp_visit_mut(auto&& arg_0, auto&& arg_1) {
-; // CHECK-NEXT: ::nbdl::match(arg_0, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_2) {
-; // CHECK-NEXT: auto&& get_3 = arg_2.count;
-; // CHECK-NEXT: ::nbdl::match(get_3, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_4) {
-; // CHECK-NEXT: arg_1(arg_4);
-; // CHECK-LABEL: inline void test_cpp_visit_child_stable(auto&& arg_0, auto&& arg_1) {
-; // CHECK-NEXT: ::nbdl::match(arg_0, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_2) {
-; // CHECK-NEXT: auto&& get_3 = arg_2.count;
-; // CHECK-NEXT: ::nbdl::match(get_3, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_4) {
-; // CHECK-NEXT: arg_1(arg_4);
 (define-match-fn test_cpp_visit (Store Fn)
   (visit Fn (get Store '.count)))
 
@@ -69,11 +51,6 @@ struct holder {
 
 (define-match-fn test_cpp_visit_child_stable (Store Fn)
   (visit Fn (child-stable-mut! (get Store '.count))))
-
-(run-inference-passes)
-(write-cpp "::test_cpp_visit")
-(write-cpp "::test_cpp_visit_mut")
-(write-cpp "::test_cpp_visit_child_stable")
 
 ; // Keep the attribute of a visit inlined from a match-fn.
 ; // CHECK-LABEL: @test_visit_mut_inlined(
@@ -117,6 +94,27 @@ struct holder {
        (match Variant
          (else => (lambda (X) (visit Fn (mut! X)))))))))
 
-(write-nbdl-module (finalize-module))
+(define Module (finalize-module))
+(write-nbdl-module Module)
+
+; // Write an unmarked operand as const and a mut! operand as is.
+; // CHECK-LABEL: inline void test_cpp_visit(auto&& arg_0, auto&& arg_1) {
+; // CHECK-NEXT: ::nbdl::match(arg_0, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_2) {
+; // CHECK-NEXT: auto&& get_3 = arg_2.count;
+; // CHECK-NEXT: ::nbdl::match(get_3, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_4) {
+; // CHECK-NEXT: arg_1(::std::forward_like<int const&>(arg_4));
+; // CHECK-LABEL: inline void test_cpp_visit_mut(auto&& arg_0, auto&& arg_1) {
+; // CHECK-NEXT: ::nbdl::match(arg_0, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_2) {
+; // CHECK-NEXT: auto&& get_3 = arg_2.count;
+; // CHECK-NEXT: ::nbdl::match(get_3, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_4) {
+; // CHECK-NEXT: arg_1(arg_4);
+; // CHECK-LABEL: inline void test_cpp_visit_child_stable(auto&& arg_0, auto&& arg_1) {
+; // CHECK-NEXT: ::nbdl::match(arg_0, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_2) {
+; // CHECK-NEXT: auto&& get_3 = arg_2.count;
+; // CHECK-NEXT: ::nbdl::match(get_3, [&]({{\[\[}}maybe_unused{{\]\]}} auto&& arg_4) {
+; // CHECK-NEXT: arg_1(arg_4);
+(write-cpp "::test_cpp_visit" Module)
+(write-cpp "::test_cpp_visit_mut" Module)
+(write-cpp "::test_cpp_visit_child_stable" Module)
 
 } // schir_scheme

@@ -13,6 +13,7 @@
 (export-cpp mut_in_get)
 (define-match-fn mut_in_get (X Fn)
   (visit Fn (get (mut! X) '.a)))
+(finalize-module)
 }
 
 // Reject mut! on the callee of a visit.
@@ -23,6 +24,7 @@
 (export-cpp mut_callee)
 (define-match-fn mut_callee (X Fn)
   (visit (mut! Fn) X))
+(finalize-module)
 }
 
 // Reject child-stable-mut! outside of a visit operand.
@@ -33,6 +35,7 @@
 (export-cpp child_stable_in_get)
 (define-match-fn child_stable_in_get (X Fn)
   (visit Fn (get (child-stable-mut! X) '.a)))
+(finalize-module)
 }
 
 // Reject assign! as an operand of visit.
@@ -43,4 +46,5 @@
 (export-cpp assign_operand)
 (define-match-fn assign_operand (X Y Fn)
   (visit Fn (assign! X Y)))
+(finalize-module)
 }

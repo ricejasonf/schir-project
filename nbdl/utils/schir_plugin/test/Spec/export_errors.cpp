@@ -123,6 +123,7 @@
   (return))
 (define-fn calls_entry () -> ()
   (visit entry_called))
+(finalize-module)
 }
 
 // expected-error@+5 {{unknown shader stage: "Geometry"}}
@@ -150,6 +151,7 @@
 (export-shader entry_unknown_type)
 (define-shader-entrypoint entry_unknown_type "Fragment" () -> (!nbdl.unknown)
   (return))
+(finalize-module)
 }
 
 // expected-error@+6 {{shader entrypoint cannot return a uniform-buffer: entry_uniform_result}}
@@ -160,6 +162,7 @@
 (define Uniform (shader-global 'uniform-buffer (type "f32")))
 (define-shader-entrypoint entry_uniform_result "Fragment" () -> (Uniform)
   (return))
+(finalize-module)
 }
 
 // expected-error@+6 {{readwrite-storage-buffer requires a compute stage: entry_readwrite_vertex}}
@@ -170,6 +173,7 @@
 (define Buffer (shader-global 'readwrite-storage-buffer (type "memref<?xf32>")))
 (define-shader-entrypoint entry_readwrite_vertex "Vertex" ((B : Buffer)) -> ()
   (return))
+(finalize-module)
 }
 
 // expected-error@+4 {{unknown shader-global kind: push-constant}}

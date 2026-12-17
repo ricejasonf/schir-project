@@ -15,6 +15,7 @@
   (define-fn def_inner_fn ((M : 'int)) -> ('int)
     (return M))
   (return N))
+(finalize-module)
 }
 
 // Reject a define-match-fn within the body of a define-fn.
@@ -27,4 +28,5 @@
   (define-match-fn def_inner_match_fn (X)
     (return X))
   (visit def_inner_match_fn N))
+(finalize-module)
 }

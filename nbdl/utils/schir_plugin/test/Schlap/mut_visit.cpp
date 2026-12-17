@@ -168,7 +168,7 @@ struct sink {
          (else => noop)))))
   (return))
 
-(run-inference-passes)
+(finalize-module)
 
 ; // Count the states of each check.
 ; // CHECK: (other_root 28)
@@ -187,8 +187,6 @@ struct sink {
     child_stable assign_sibling)
   (list other_root plain_visit read_again same_root_path use_mutated
         sibling child_stable assign_sibling))
-
-(finalize-module)
 }
 
 } // namespace foo

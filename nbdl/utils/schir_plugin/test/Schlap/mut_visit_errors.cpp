@@ -105,7 +105,7 @@ struct set_count {
        (visit Sink (get Node '.count)))))
   (return))
 
-(run-inference-passes)
+(finalize-module)
 (check-mut-visits owned_value)
 }
 #endif
@@ -132,7 +132,7 @@ struct set_count {
     (else => noop))
   (return))
 
-(run-inference-passes)
+(finalize-module)
 (check-mut-visits twin)
 }
 #endif
@@ -152,7 +152,7 @@ struct set_count {
   (visit Set (mut! Root) (get Root '.a))
   (return))
 
-(run-inference-passes)
+(finalize-module)
 (check-mut-visits operand)
 }
 #endif
@@ -180,7 +180,7 @@ struct set_count {
     (else => noop))
   (return))
 
-(run-inference-passes)
+(finalize-module)
 }
 #ifndef TEST_UNCHECKED
 #pragma schir_scheme
@@ -188,10 +188,6 @@ struct set_count {
 (check-mut-visits enclosing_arg)
 }
 #endif
-#pragma schir_scheme
-{
-(finalize-module)
-}
 #endif
 
 #ifdef TEST_MATCH_PATH
@@ -217,7 +213,7 @@ struct set_count {
     (else => noop))
   (return))
 
-(run-inference-passes)
+(finalize-module)
 (check-mut-visits match_path_then_use)
 }
 #endif
@@ -242,7 +238,7 @@ struct set_count {
     (else => noop))
   (return))
 
-(run-inference-passes)
+(finalize-module)
 (check-mut-visits held_element)
 }
 #endif
@@ -263,7 +259,7 @@ struct set_count {
     (else => noop))
   (return))
 
-(run-inference-passes)
+(finalize-module)
 (check-mut-visits assign_owned)
 }
 #endif
@@ -288,7 +284,7 @@ struct set_count {
     (else => noop))
   (return))
 
-(run-inference-passes)
+(finalize-module)
 (check-mut-visits assign_src)
 }
 #endif

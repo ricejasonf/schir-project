@@ -37,6 +37,7 @@ namespace foo {
 (define-struct plain_self ()
   (self: Self)
   (member: '.x "foo::holder<foo::plain_self>" (init-args: Self)))
+(finalize-module)
 }
 
 // Copy the self: binding in the init args of a stable struct.
@@ -49,6 +50,7 @@ namespace foo {
 (define-context stable_self ()
   (self: App)
   (member: '.x "foo::holder<foo::stable_self>" (init-args: App)))
+(finalize-module)
 }
 
 // Use the name of a struct as a value in its own init args.
@@ -60,6 +62,7 @@ namespace foo {
 (export-cpp own_arg)
 (define-context own_arg ()
   (member: '.x "foo::holder<foo::own_arg>" (init-args: own_arg)))
+(finalize-module)
 }
 
 // Cast the name of a struct to a reference in its own init args.
@@ -71,6 +74,7 @@ namespace foo {
 (export-cpp own_ref)
 (define-context own_ref ()
   (member: '.x "foo::holder<foo::own_ref>" (init-args: (& own_ref))))
+(finalize-module)
 }
 
 // Use the name of a struct as a type in its own init args.
@@ -83,6 +87,7 @@ namespace foo {
 (define-struct own_type ()
   (member: '.x 'int
            (init-args: (construct own_type))))
+(finalize-module)
 }
 
 // Use the name of a struct in a hook of its own member.
@@ -95,6 +100,7 @@ namespace foo {
 (define-struct own_hook ()
   (member: '.x 'int (init-args: 0)
            (init-store: (lambda (X Ctx) (visit 'foo::take own_hook)))))
+(finalize-module)
 }
 
 // Use a self: binding named like the struct itself.
@@ -107,5 +113,6 @@ namespace foo {
 (define-context own_self ()
   (self: own_self)
   (member: '.x "foo::holder<foo::own_self>" (init-args: (& own_self))))
+(finalize-module)
 }
 }  // namespace foo

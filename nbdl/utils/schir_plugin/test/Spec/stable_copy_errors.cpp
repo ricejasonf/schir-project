@@ -145,3 +145,10 @@
 (define-fn return_ref_typed ((C : (& stable_ctx))) -> (stable_ctx)
   (return C))
 }
+
+// Report the error of each definition above.
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(finalize-module)
+}

@@ -13,6 +13,7 @@
   (match (construct 'int 5)
     (else => (lambda (X) (return))))
   (return))
+(finalize-module)
 }
 
 // expected-error@+6 {{expecting a member name as a struct key: foo::key}}
@@ -22,6 +23,7 @@
 (define-struct struct_with_bad_key ()
   (member: '.x 'int (init-args: 1))
   (member: 'foo::key 'int (init-args: 2)))
+(finalize-module)
 }
 
 // expected-error@+5 {{operation failed verification}}
@@ -32,6 +34,7 @@
 (define-struct struct_with_duplicate_member ()
   (member: '.x 'int (init-args: 1))
   (member: '.x 'int (init-args: 2)))
+(finalize-module)
 }
 
 // expected-error@+17 {{operation failed verification}}
@@ -53,6 +56,7 @@
     (define A '.a)
     (define B '.b)
     (list (list A V (source-loc A)) (list B V (source-loc B)))))
+(finalize-module)
 }
 
 // expected-error@+5 {{expecting a store as the root of a path (see lift-store)}}
@@ -62,4 +66,5 @@
 (define-fn get_raw_struct ((Sink : 'int)) -> ()
   (visit Sink (get (construct 'int 5) '.x))
   (return))
+(finalize-module)
 }

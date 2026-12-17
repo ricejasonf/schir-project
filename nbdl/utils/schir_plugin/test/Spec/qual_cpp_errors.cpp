@@ -38,6 +38,7 @@ struct counter {
 (define-fn raw_alt ((X : 'int)) -> ()
   (match-params ((Y : (!cpp "int&") (lift-store X)))
     (return)))
+(finalize-module)
 }
 #endif
 

@@ -262,9 +262,7 @@
                      "}")))
                 Result))))))
 
-    ;; Map each FuncOp of a shader entrypoint to the attribute that
-    ;; describes its entry point and its row of the C++ table of entry
-    ;; points as (FuncOp Attr Row).
+    ;; Track the shader entrypoints as (FuncOp Attr Row).
     (define %shader-entries '())
 
     ;; Get the entry point attribute of a FuncOp or #f.
@@ -294,10 +292,41 @@
         (number->string (%length-mask 'readwrite-storage-buffer ArgTs))
         "}"))
 
-    ;; Create the func.func of a shader entrypoint via Thunk which receives
-    ;; the symbol name and the parameter and result types, and record its
-    ;; entry point to be created by finalize-module.
-    (define (%define-shader-entrypoint Loc Name Stage ArgTs RetTs Thunk)
+    ;; Get the attribute that describes the entry point of a shader
+    ;; entrypoint and its row of the C++ table of entry points as
+    ;; (Attr Row).
+    (define (%shader-entry Loc Name Model LocalSize ArgTs RetTs)
+      (define FlatArgTs (%flatten-shader-types Loc ArgTs))
+      (define Inputs
+        (%group-shader-interface
+          Loc ArgTs (%shader-interface Loc Name Model FlatArgTs #t)))
+      (define Outputs (%shader-interface Loc Name Model RetTs #f))
+      (define LengthBinding (%length-binding FlatArgTs))
+      (define EntryAttr
+        (attr (string-append
+                "{name = " (%quote (symbol->string Name))
+                ", execution_model = " (%quote Model) ", "
+                (if LocalSize
+                  (string-append
+                    "local_size = array<i32: "
+                    (string-join (map number->string LocalSize) ", ")
+                    ">, ")
+                  "")
+                (if LengthBinding
+                  (string-append
+                    "length_buffer = {descriptor_set = "
+                    (number->string (%descriptor-set Model 'uniform-buffer))
+                    " : i32, binding = " (number->string LengthBinding)
+                    " : i32}, ")
+                  "")
+                "inputs = [" (string-join Inputs ", ")
+                "], outputs = [" (string-join Outputs ", ") "]}")))
+      (list EntryAttr (%shader-entry-row Name Model LocalSize FlatArgTs)))
+
+    ;; Define the func.func of a shader entrypoint whose body calls BodyProc
+    ;; with its parameters, and record its entry point when finalize-module
+    ;; creates it.
+    (define (%define-shader-entrypoint Loc Name Stage ArgTs RetTs BodyProc)
       (when (or (exported-as? Name 'cpp)
                 (exported-as? Name 'c)
                 (exported-as? Name 'c-internal))
@@ -310,43 +339,19 @@
         (define ModelAndLocalSize (%parse-shader-stage Loc Stage))
         (define Model (car ModelAndLocalSize))
         (define LocalSize (cadr ModelAndLocalSize))
-        (define FlatArgTs (%flatten-shader-types Loc ArgTs))
-        (define Inputs
-          (%group-shader-interface
-            Loc ArgTs (%shader-interface Loc Name Model FlatArgTs #t)))
-        (define Outputs (%shader-interface Loc Name Model RetTs #f))
-        (define LengthBinding (%length-binding FlatArgTs))
-        (define EntryAttr
-          (attr (string-append
-                  "{name = " (%quote (symbol->string Name))
-                  ", execution_model = " (%quote Model) ", "
-                  (if LocalSize
-                    (string-append
-                      "local_size = array<i32: "
-                      (string-join (map number->string LocalSize) ", ")
-                      ">, ")
-                    "")
-                  (if LengthBinding
-                    (string-append
-                      "length_buffer = {descriptor_set = "
-                      (number->string (%descriptor-set Model 'uniform-buffer))
-                      " : i32, binding = " (number->string LengthBinding)
-                      " : i32}, ")
-                    "")
-                  "inputs = [" (string-join Inputs ", ")
-                  "], outputs = [" (string-join Outputs ", ") "]}")))
-        (define FuncOp
-          (top-level-op
-            Loc
-            Name
-            (lambda (SymName)
-              (Thunk SymName
-                     (map %shader-type ArgTs)
-                     (map %shader-type RetTs)))))
-        (define Row (%shader-entry-row Name Model LocalSize FlatArgTs))
-        (add-lower-op FuncOp)
-        (set! %shader-entries
-          (cons (list FuncOp EntryAttr Row) %shader-entries))
+        (define FuncArgTs (map %shader-type ArgTs))
+        (define FuncRetTs (map %shader-type RetTs))
+        (top-level-op
+          Loc
+          Name
+          'fn
+          (lambda (SymName)
+            ;; Describe the entry point once the structs it uses exist.
+            (define Entry (%shader-entry Loc Name Model LocalSize ArgTs RetTs))
+            (define FuncOp
+              (%create-func Loc SymName FuncArgTs FuncRetTs BodyProc))
+            (set! %shader-entries (cons (cons FuncOp Entry) %shader-entries))
+            FuncOp))
         (make-uncallable "shader entrypoint cannot be called: {}" Name)))
 
     ;; Define the entry point of a shader with the same typed syntax as
@@ -364,20 +369,7 @@
              'Stage
              (list ArgT ...)
              (list RetT ...)
-             (lambda (SymName ArgTs RetTs)
-               (create-op
-                 "func.func"
-                 (loc: (syntax-source-loc Name))
-                 (operands:)
-                 (attributes:
-                   ("sym_name" (string-attr SymName))
-                   ("function_type"
-                    (type-attr
-                      (%function-type (list->vector ArgTs)
-                                      (list->vector RetTs)))))
-                 (result-types:)
-                 (region: "body" ((Arg : (%shader-type ArgT)) ...)
-                          Body1 BodyN ...))))))))
+             (lambda (Arg ...) Body1 BodyN ...))))))
 
     ;; Track the SPIRV binary exported via export-spirv-binary as (Name Loc)
     ;; or #f.
@@ -456,11 +448,10 @@
             (string-join Rows ", ") "}};"))
         (flush-tokens)))
 
-    ;; Save and reset the state of the module being finalized and return
-    ;; the procedure that lowers its functions exported via export-shader
-    ;; to SPIRV.
-    (define (%begin-finalize ShaderOps)
-      (define ShaderEntries %shader-entries)
+    ;; Save and reset the state of the module being finalized, where
+    ;; ShaderFns? is whether it has functions exported via export-shader,
+    ;; and return the procedure that lowers them to SPIRV.
+    (define (%begin-finalize ShaderFns?)
       (define SPIRVBinary %spirv-binary)
       (define WriteSPIRV? %write-spirv-module?)
       (define SPIRVBinaryPath %spirv-binary-path)
@@ -468,11 +459,13 @@
       (set! %spirv-binary #f)
       (set! %write-spirv-module? #f)
       (set! %spirv-binary-path #f)
-      (when (and SPIRVBinary (null? ShaderOps))
+      (when (and SPIRVBinary (not ShaderFns?))
         (error-with-loc (cadr SPIRVBinary)
           "spirv binary has no functions exported via export-shader: {}"
           (car SPIRVBinary)))
-      (lambda (Module)
+      (lambda (Module ShaderOps)
+        (define ShaderEntries %shader-entries)
+        (set! %shader-entries '())
         (unless (null? ShaderOps)
           (let ((SPIRVModule (%lower-to-spirv ShaderOps ShaderEntries)))
             (run-passes SPIRVModule "nbdl-to-spirv")

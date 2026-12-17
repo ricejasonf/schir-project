@@ -21,6 +21,7 @@
     (begin
       (visit not_tail_scope (visit '|std::minus<int>{}| N '|int{1}|) Fn)
       (visit Fn N))))
+(finalize-module)
 }
 
 // expected-error@+6 {{invalid recursive visit}}
@@ -34,6 +35,7 @@
     (visit Fn N)
     (visit Fn (visit not_tail_result (visit '|std::minus<int>{}| N '|int{1}|)
                               Fn))))
+(finalize-module)
 }
 
 // expected-error@+6 {{invalid recursive visit}}
@@ -45,6 +47,7 @@
 (define-match-fn not_tail_match_each (Range Fn)
   (match-each Range
     (lambda (X) (visit not_tail_match_each X Fn))))
+(finalize-module)
 }
 
 // expected-error@+6 {{invalid recursive visit}}
@@ -57,6 +60,7 @@
   (match-if (visit '|std::equal_to<int>{}| N '|int{0}|)
     (visit no_base N Fn)
     (visit no_base (visit '|std::minus<int>{}| N '|int{1}|) Fn)))
+(finalize-module)
 }
 
 // expected-error@+6 {{invalid recursive visit}}
@@ -67,6 +71,7 @@
 ; // Visit the function unconditionally.
 (define-match-fn no_match (N Fn)
   (visit no_match N Fn))
+(finalize-module)
 }
 
 // Expect finalize-module to raise errors from the inference passes.
@@ -119,13 +124,12 @@
 // Detect no base case for functions that visit each other.
 // (Expect the error within the definition of ping as well.)
 // expected-error@* {{nbdl inference passes failed}}
-// expected-note@+9 {{recursive visit has no base case (ie every branch continues a loop)}}
-// expected-note@+12 {{recursive visit has no base case (ie every branch continues a loop)}}
+// expected-note@+8 {{recursive visit has no base case (ie every branch continues a loop)}}
+// expected-note@+11 {{recursive visit has no base case (ie every branch continues a loop)}}
 #pragma schir_scheme
 {
 (import (nbdl spec))
 (export-cpp run_mutual)
-(declare-match-fn pong)
 ; // Visit each function from the other in every branch.
 (define-match-fn ping (N)
   (visit pong N))

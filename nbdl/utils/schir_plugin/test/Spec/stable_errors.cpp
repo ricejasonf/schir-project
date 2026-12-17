@@ -52,3 +52,10 @@
 (import (nbdl spec))
 (!variant stable_ctx 'int)
 }
+
+// Report the error of each definition above.
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(finalize-module)
+}

@@ -20,6 +20,7 @@
 (define-context context_with_duplicate ()
   (member: '.x 'int (init-args: 1))
   (member: '.x 'int (init-args: 2)))
+(finalize-module)
 }
 
 // expected-error@+5 {{expecting a member name as a struct key: foo::key}}
@@ -28,6 +29,7 @@
 (import (nbdl spec) (nbdl spec context))
 (define-context context_with_bad_key ()
   (member: 'foo::key 'int (init-args: 1)))
+(finalize-module)
 }
 
 // expected-error@+4 {{unknown struct attribute: movable}}

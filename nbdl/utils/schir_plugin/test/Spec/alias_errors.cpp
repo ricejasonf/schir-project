@@ -27,11 +27,11 @@
 (finalize-module)
 }
 
-// Leave a definition that fails verification last.
 // expected-error@+5 {{operation failed verification}}
 // expected-note@+4 {{aliased type is not resolved: '!nbdl.unknown'}}
 #pragma schir_scheme
 {
 (import (nbdl spec))
 (define-alias unresolved_alias !auto)
+(finalize-module)
 }

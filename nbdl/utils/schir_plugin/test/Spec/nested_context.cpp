@@ -47,15 +47,6 @@ struct report_t {
 };
 inline constexpr report_t report{};
 
-// TODO Remove `resend` once we have forward declarations or
-//      hoisted declarations.
-// Send a bounce to a sub-context.
-struct resend_t {
-  template <typename Sim>
-  void operator()(Sim& S) const { send_sim(S, bounce{}); }
-};
-inline constexpr resend_t resend{};
-
 struct increment_t {
   void operator()(int& Count) const { ++Count; }
 };
@@ -71,11 +62,12 @@ namespace foo {
 
   (export-cpp sim game send_sim send_message)
 
-  ; // Count a tick of the sub-context and send it a bounce.
+  ; // Count a tick of the sub-context and send it a bounce through
+  ; // send_sim, which is defined below.
   (define-match-fn on_sim_tick (Ticks Msg)
     (define Ctx (get-root Ticks))
     (visit 'foo::increment (mut! Ticks))
-    (visit 'foo::resend (mut! Ctx)))
+    (visit send_sim (mut! Ctx) (construct 'foo::bounce)))
 
   ; // Count a bounce and report the count to the parent.
   (define-match-fn on_bounce (Bounces Msg)

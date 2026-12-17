@@ -292,6 +292,25 @@ mlir::func::FuncOp defineSPIRVBinary(mlir::ModuleOp M, mlir::Location Loc,
   mlir::func::ReturnOp::create(B, Loc, Result);
   return FuncOp;
 }
+
+// Create the !nbdl.struct type named by the symbol name Args[0] with the
+// cpp and stable flags Args[1] and Args[2], or raise an error.
+nbdl_spec::StructType createStructType(schir::Context& C,
+                                       schir::ValueRefs Args) {
+  if (Args.size() != 3) {
+    C.RaiseError("invalid arity");
+    return nullptr;
+  }
+  llvm::StringRef SymName = Args[0].getStringRef();
+  if (SymName.empty()) {
+    C.RaiseError("expecting nonempty string-like: {}", Args[0]);
+    return nullptr;
+  }
+  mlir::MLIRContext* Ctx = C.MLIRContext.get();
+  return nbdl_spec::StructType::get(
+      Ctx, mlir::FlatSymbolRefAttr::get(Ctx, SymName),
+      Args[1].isTrue(), Args[2].isTrue());
+}
 } // namespace
 
 extern "C" {
@@ -565,35 +584,24 @@ void nbdl_spec_qual_type(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateAny<mlir::Type>(Result));
 }
 
-// Create the !nbdl.struct type of a nbdl.define_struct
-// or nbdl.define_alias.
-// (struct-type op)
+// Create the !nbdl.struct type of a struct definition.
+// (struct-type sym-name cpp stable)
 void nbdl_spec_struct_type(schir::Context& C, schir::ValueRefs Args) {
-  if (Args.size() != 1)
-    return C.RaiseError("invalid arity");
-  auto Def = dyn_cast_or_null<nbdl_spec::StructLike>(
-      dyn_cast<mlir::Operation>(Args.front()));
-  if (!Def)
-    return C.RaiseError("expecting nbdl.define_struct or nbdl.define_alias: "
-                        "{}", Args.front());
-  C.Cont(C.CreateAny<mlir::Type>(Def.getStructType()));
+  nbdl_spec::StructType StructT = createStructType(C, Args);
+  if (!StructT)
+    return;
+  C.Cont(C.CreateAny<mlir::Type>(StructT));
 }
 
 // Create the type of the self argument of a nbdl.define_struct from its
 // symbol name and its cpp and stable flags.
 // (struct-self-type sym-name cpp stable)
 void nbdl_spec_struct_self_type(schir::Context& C, schir::ValueRefs Args) {
-  if (Args.size() != 3)
-    return C.RaiseError("invalid arity");
-  llvm::StringRef SymName = Args[0].getStringRef();
-  if (SymName.empty())
-    return C.RaiseError("expecting nonempty string-like: {}", Args[0]);
-  mlir::MLIRContext* Ctx = C.MLIRContext.get();
-  auto StructT = nbdl_spec::StructType::get(
-      Ctx, mlir::FlatSymbolRefAttr::get(Ctx, SymName),
-      Args[1].isTrue(), Args[2].isTrue());
+  nbdl_spec::StructType StructT = createStructType(C, Args);
+  if (!StructT)
+    return;
   C.Cont(C.CreateAny<mlir::Type>(nbdl_spec::QualType::get(
-      Ctx, StructT, /*IsConst=*/false, /*IsVolatile=*/false,
+      C.MLIRContext.get(), StructT, /*IsConst=*/false, /*IsVolatile=*/false,
       nbdl_spec::RefKind::LValue)));
 }
 
@@ -707,17 +715,6 @@ void nbdl_spec_is_store(schir::Context& C, schir::ValueRefs Args) {
     return C.RaiseError("invalid arity");
   mlir::Value V = schir::any_cast<mlir::Value>(Args.front());
   C.Cont(schir::Bool(V && isa<nbdl_spec::StoreType>(V.getType())));
-}
-
-// Return true if the mlir.operation is a nbdl.define_struct
-// or nbdl.define_alias.
-void nbdl_spec_is_define_struct(schir::Context& C, schir::ValueRefs Args) {
-  if (Args.size() != 1)
-    return C.RaiseError("invalid arity");
-  auto* Op = dyn_cast<mlir::Operation>(Args.front());
-  if (!Op)
-    return C.RaiseError("expecting mlir.operation: {}", Args.front());
-  C.Cont(schir::Bool(isa<nbdl_spec::StructLike>(Op)));
 }
 
 // Return true if the mlir.operation is a nbdl.define_struct

@@ -33,6 +33,7 @@
   (visit '|nbdl::noop_t{}| N)
   (with-return K)
   (visit K N))
+(finalize-module)
 }
 
 // Reject a with-return clause in a match-fn.
@@ -43,4 +44,5 @@
 (export-cpp ret_in_match_fn)
 (define-fn ret_in_match_fn ((N : 'int)) -> ('int)
   (visit (match-fn (X) (with-return K) (visit K X)) N))
+(finalize-module)
 }
