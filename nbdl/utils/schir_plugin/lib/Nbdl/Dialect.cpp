@@ -108,7 +108,11 @@ nbdl_spec::DefineStructOp nbdl_spec::lookupStruct(mlir::Operation* From,
 
 nbdl_spec::StructLike nbdl_spec::lookupStructLike(mlir::Operation* From,
                                                   StructType T) {
-  auto M = From->getParentOfType<mlir::ModuleOp>();
+  return lookupStructLike(From->getParentOfType<mlir::ModuleOp>(), T);
+}
+
+nbdl_spec::StructLike nbdl_spec::lookupStructLike(mlir::ModuleOp M,
+                                                  StructType T) {
   if (!M)
     return nullptr;
   auto Def = M.lookupSymbol<StructLike>(T.getName());
@@ -403,67 +407,103 @@ llvm::LogicalResult nbdl_spec::DefineMemberOp::verify() {
   return llvm::success();
 }
 
-// Return true if T is unresolved or contains a struct in Visiting
-// or an incomplete struct.
-static bool isIncompleteType(
-    mlir::Operation* From, mlir::Type T,
-    llvm::SmallPtrSetImpl<mlir::Operation*>& Visiting);
-
-// Find the first incomplete member of Def treating each struct
-// in Visiting as incomplete.
-static std::optional<llvm::StringRef> findIncompleteMember(
-    nbdl_spec::DefineStructOp Def,
-    llvm::SmallPtrSetImpl<mlir::Operation*>& Visiting) {
-  for (nbdl_spec::DefineMemberOp Member : Def.getMembers())
-    if (isIncompleteType(Def, Member.getValue().getType(), Visiting))
-      return Member.getName();
-  return std::nullopt;
+static void appendTypeAttrValues(llvm::ArrayRef<mlir::TypeAttr> Attrs,
+                                 llvm::SmallVectorImpl<mlir::Type>& Result) {
+  for (mlir::TypeAttr Attr : Attrs)
+    Result.push_back(Attr.getValue());
 }
 
-static bool isIncompleteType(
-    mlir::Operation* From, mlir::Type T,
-    llvm::SmallPtrSetImpl<mlir::Operation*>& Visiting) {
-  auto IsIncomplete = [&](mlir::Type SubT) {
-    if (schir_common::isPlaceholder(SubT))
-      return true;
-    if (auto ST = llvm::dyn_cast<nbdl_spec::StoreType>(SubT))
-      return ST.getAlts().empty();
-    auto StructT = llvm::dyn_cast<nbdl_spec::StructType>(SubT);
-    if (!StructT)
-      return false;
-    nbdl_spec::StructLike Def = nbdl_spec::lookupStructLike(From, StructT);
-    if (!Def)
-      return false;
-    if (!Visiting.insert(Def).second)
-      return true;
-    bool Result;
-    if (auto Alias = llvm::dyn_cast<nbdl_spec::DefineAliasOp>(
-          Def.getOperation()))
-      Result = isIncompleteType(Alias, Alias.getAliasedType(), Visiting);
-    else
-      Result = findIncompleteMember(
-        llvm::cast<nbdl_spec::DefineStructOp>(Def.getOperation()),
-        Visiting).has_value();
-    Visiting.erase(Def);
-    return Result;
-  };
-  return T.walk([&](mlir::Type SubT) {
-    return IsIncomplete(SubT) ? mlir::WalkResult::interrupt()
-                              : mlir::WalkResult::advance();
-  }).wasInterrupted();
+void nbdl_spec::QualType::getNestedTypes(
+    mlir::ModuleOp, llvm::SmallVectorImpl<mlir::Type>& Result) const {
+  Result.push_back(getUnqualifiedType());
+}
+
+void nbdl_spec::StoreType::getNestedTypes(
+    mlir::ModuleOp, llvm::SmallVectorImpl<mlir::Type>& Result) const {
+  appendTypeAttrValues(getAlts(), Result);
+}
+
+void nbdl_spec::TagType::getNestedTypes(
+    mlir::ModuleOp, llvm::SmallVectorImpl<mlir::Type>& Result) const {
+  Result.push_back(getType().getValue());
+}
+
+void nbdl_spec::StructType::getNestedTypes(
+    mlir::ModuleOp Module, llvm::SmallVectorImpl<mlir::Type>& Result) const {
+  StructLike Def = lookupStructLike(Module, *this);
+  if (!Def)
+    return;
+  if (auto Alias = llvm::dyn_cast<DefineAliasOp>(Def.getOperation()))
+    return Result.push_back(Alias.getAliasedType());
+  for (DefineMemberOp Member :
+       llvm::cast<DefineStructOp>(Def.getOperation()).getMembers())
+    Result.push_back(Member.getValue().getType());
+}
+
+void nbdl_spec::TupleType::getNestedTypes(
+    mlir::ModuleOp, llvm::SmallVectorImpl<mlir::Type>& Result) const {
+  llvm::append_range(Result, getTypes());
+}
+
+void nbdl_spec::RawVariantType::getNestedTypes(
+    mlir::ModuleOp, llvm::SmallVectorImpl<mlir::Type>& Result) const {
+  llvm::append_range(Result, getTypes());
+}
+
+void nbdl_spec::VariantType::getNestedTypes(
+    mlir::ModuleOp, llvm::SmallVectorImpl<mlir::Type>& Result) const {
+  llvm::append_range(Result, getTypes());
+}
+
+void nbdl_spec::MatchType::getNestedTypes(
+    mlir::ModuleOp, llvm::SmallVectorImpl<mlir::Type>& Result) const {
+  Result.push_back(getType().getValue());
+}
+
+void nbdl_spec::PathType::getNestedTypes(
+    mlir::ModuleOp, llvm::SmallVectorImpl<mlir::Type>& Result) const {
+  appendTypeAttrValues(getKeys(), Result);
+}
+
+// Return true if T is unresolved, is a store with unknown alternatives,
+// is in Visiting, or has an incomplete nested type.
+static bool isIncompleteType(mlir::ModuleOp M, mlir::Type T,
+                             llvm::SmallPtrSetImpl<mlir::Type>& Visiting) {
+  if (schir_common::isPlaceholder(T))
+    return true;
+  if (auto ST = llvm::dyn_cast<nbdl_spec::StoreType>(T);
+      ST && ST.getAlts().empty())
+    return true;
+  auto HasNested = llvm::dyn_cast<nbdl_spec::HasNestedTypes>(T);
+  if (!HasNested)
+    return false;
+  if (!Visiting.insert(T).second)
+    return true;
+  llvm::SmallVector<mlir::Type, 4> Nested;
+  HasNested.getNestedTypes(M, Nested);
+  bool Result = llvm::any_of(Nested, [&](mlir::Type SubT) {
+    return isIncompleteType(M, SubT, Visiting);
+  });
+  Visiting.erase(T);
+  return Result;
 }
 
 std::optional<llvm::StringRef>
 nbdl_spec::DefineStructOp::findIncompleteMember() {
-  llvm::SmallPtrSet<mlir::Operation*, 4> Visiting;
-  Visiting.insert(*this);
-  return ::findIncompleteMember(*this, Visiting);
+  auto M = (*this)->getParentOfType<mlir::ModuleOp>();
+  llvm::SmallPtrSet<mlir::Type, 4> Visiting;
+  Visiting.insert(getStructType());
+  for (DefineMemberOp Member : getMembers())
+    if (isIncompleteType(M, Member.getValue().getType(), Visiting))
+      return Member.getName();
+  return std::nullopt;
 }
 
 bool nbdl_spec::DefineAliasOp::isComplete() {
-  llvm::SmallPtrSet<mlir::Operation*, 4> Visiting;
-  Visiting.insert(*this);
-  return !isIncompleteType(*this, getAliasedType(), Visiting);
+  auto M = (*this)->getParentOfType<mlir::ModuleOp>();
+  llvm::SmallPtrSet<mlir::Type, 4> Visiting;
+  Visiting.insert(getStructType());
+  return !isIncompleteType(M, getAliasedType(), Visiting);
 }
 
 llvm::LogicalResult nbdl_spec::DefineAliasOp::verify() {

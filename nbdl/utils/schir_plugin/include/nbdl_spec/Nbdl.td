@@ -88,6 +88,26 @@ def Nbdl_CastArgInput : TypeInterface<"CastArgInputType"> {
   ];
 }
 
+def Nbdl_HasNestedTypes : TypeInterface<"HasNestedTypes"> {
+  let description = [{
+    Provide the nested types of a type, which are the types it depends
+    on: its type parameters or, for a type that names a definition,
+    the types of its members found by lookup in a module. A type that
+    depends on other types must implement this interface.
+  }];
+  let cppNamespace = "nbdl_spec";
+  let methods = [
+    InterfaceMethod<[{
+      Append the types nested in this type to Result using Module
+      to look up a definition.
+      }],
+      /*ReturnType*/"void",
+      /*MethodName*/"getNestedTypes",
+      /*Args*/(ins "mlir::ModuleOp":$Module,
+                   "llvm::SmallVectorImpl<mlir::Type>&":$Result)>
+  ];
+}
+
 def Nbdl_Cpp : TypeDef<Nbdl_Dialect, "Cpp",
     [DeclareTypeInterfaceMethods<Nbdl_CppLike, ["getCppType"]>,
      DeclareTypeInterfaceMethods<Nbdl_CastArgInput>]> {
@@ -125,7 +145,8 @@ def Nbdl_QualCppAlias : TypeDef<Nbdl_Dialect, "QualCppAlias", [Nbdl_CppLike]> {
 }
 
 def Nbdl_Qual : TypeDef<Nbdl_Dialect, "Qual",
-    [DeclareTypeInterfaceMethods<Nbdl_CastArgInput>]> {
+    [DeclareTypeInterfaceMethods<Nbdl_CastArgInput>,
+     DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
   let mnemonic = "qual";
   let description = [{
     Represent a type with added cvref qualifiers.
@@ -153,7 +174,8 @@ def Nbdl_Qual : TypeDef<Nbdl_Dialect, "Qual",
   }];
 }
 
-def Nbdl_Store : TypeDef<Nbdl_Dialect, "Store", []> {
+def Nbdl_Store : TypeDef<Nbdl_Dialect, "Store",
+    [DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
   let mnemonic = "store";
   let description = [{
     An object of store type represents a member of our state graph
@@ -181,7 +203,8 @@ def Nbdl_Store : TypeDef<Nbdl_Dialect, "Store", []> {
   ];
 }
 
-def Nbdl_Tag : TypeDef<Nbdl_Dialect, "Tag", []> {
+def Nbdl_Tag : TypeDef<Nbdl_Dialect, "Tag",
+    [DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
   let mnemonic = "tag";
   let description = [{
     Represent a value of a tag type which is an empty type that only
@@ -216,7 +239,8 @@ def Nbdl_FuncName : TypeDef<Nbdl_Dialect, "FuncName"> {
 }
 
 def Nbdl_Struct : TypeDef<Nbdl_Dialect, "Struct",
-    [DeclareTypeInterfaceMethods<Nbdl_CastArgInput>]> {
+    [DeclareTypeInterfaceMethods<Nbdl_CastArgInput>,
+     DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
   let mnemonic = "struct";
   let description = [{
     Represent an instance of a struct defined by a DefineStructOp
@@ -241,7 +265,8 @@ def Nbdl_StructName : TypeDef<Nbdl_Dialect, "StructName"> {
   let assemblyFormat = "`<` $name `>`";
 }
 
-def Nbdl_Tuple : TypeDef<Nbdl_Dialect, "Tuple"> {
+def Nbdl_Tuple : TypeDef<Nbdl_Dialect, "Tuple",
+    [DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
   let mnemonic = "tuple";
   let description = [{
     Represent a product of element types with no name. nbdl-lower
@@ -252,7 +277,8 @@ def Nbdl_Tuple : TypeDef<Nbdl_Dialect, "Tuple"> {
   let assemblyFormat = "`<` $types `>`";
 }
 
-def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant"> {
+def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant",
+    [DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
   let mnemonic = "raw_variant";
   let description = [{
     Represent a raw value (not a store) that holds a value of one of
@@ -267,7 +293,8 @@ def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant"> {
   let genVerifyDecl = 1;
 }
 
-def Nbdl_Variant : TypeDef<Nbdl_Dialect, "Variant"> {
+def Nbdl_Variant : TypeDef<Nbdl_Dialect, "Variant",
+    [DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
   let mnemonic = "variant";
   let description = [{
     Represent a value that holds a value of one of its types, which are
@@ -298,7 +325,8 @@ def Nbdl_String : TypeDef<Nbdl_Dialect, "String"> {
   }];
 }
 
-def Nbdl_Match : TypeDef<Nbdl_Dialect, "Match", []> {
+def Nbdl_Match : TypeDef<Nbdl_Dialect, "Match",
+    [DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
   let mnemonic = "match";
   let description = [{
     Represent the selection of the alternative of a node of the state
@@ -308,7 +336,8 @@ def Nbdl_Match : TypeDef<Nbdl_Dialect, "Match", []> {
   let assemblyFormat = "`<` $type `>`";
 }
 
-def Nbdl_Path : TypeDef<Nbdl_Dialect, "Path"> {
+def Nbdl_Path : TypeDef<Nbdl_Dialect, "Path",
+    [DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
   let mnemonic = "path";
   let description = [{
     Represent a static path to a node of the state tree of a context.
