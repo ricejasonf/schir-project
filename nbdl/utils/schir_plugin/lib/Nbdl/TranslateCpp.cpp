@@ -1357,6 +1357,27 @@ translate_cpp(schir::LexerWriterFnRef LexerWriter, mlir::Operation* Op,
   }
 }
 
+std::string getMappedCppTypename(mlir::Value V) {
+  // FIXME We need to check for nested incomplete types, but
+  //       a general walk is not the solution.
+  mlir::Type T = V.getType();
+  if (auto ST = dyn_cast<StoreType>(T))
+    T = ST.getAlts().size() == 1 ? ST.getAlts().front().getValue()
+                                 : mlir::Type();
+  if (!T)
+    return {};
+  if (schir_common::isPlaceholder(T))
+    return {};
+  // Require a struct to have a C++ definition.
+  if (auto StructT = dyn_cast<StructType>(T))
+    return getDefinedStructCppTypename(V.getParentRegion()->getParentOp(),
+                                       StructT);
+  llvm::SmallString<64> Typename;
+  if (!schir::MappableToCpp::lookup(T, Typename))
+    return {};
+  return Typename.str().str();
+}
+
 // Print visit expr including possible sfinae wrapper.
 std::pair<llvm::LogicalResult, std::string /*ErrMsg*/>
 writeVisitExpr(nbdl_spec::VisitOp Op, llvm::raw_ostream& OS) {
@@ -1369,12 +1390,8 @@ writeVisitExpr(nbdl_spec::VisitOp Op, llvm::raw_ostream& OS) {
   // Populate the input args with declvals.
   auto Scope = Writer.MakeValueMapScope();
   for (mlir::Value Arg : Op.getArgs()) {
-    mlir::Type T = Arg.getType();
-    if (auto ST = dyn_cast<StoreType>(T); ST && ST.getAlts().size() == 1)
-      T = ST.getAlts().front().getValue();
-    llvm::SmallString<64> Typename;
-    if (!isa<CppType, QualType, RawVariantType, StructType>(T) ||
-        !schir::MappableToCpp::lookup(T, Typename))
+    std::string Typename = getMappedCppTypename(Arg);
+    if (Typename.empty())
       continue;
     Writer.SetLocalVal(Writer.StripStoreCasts(Arg),
         "::nbdl::detail::declval<" + Typename + ">()");

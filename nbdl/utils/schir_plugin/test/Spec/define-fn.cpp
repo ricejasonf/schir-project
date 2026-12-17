@@ -22,6 +22,10 @@ void set_global_result(int Value) {
   global_result = Value;
 }
 
+int negate(int Value) {
+  return -Value;
+}
+
 // A concrete callable type to receive results.
 struct int_sink {
   int* dest;
@@ -64,6 +68,7 @@ struct int_sum_sink {
             add_ints_inferred
             add_three_ints
             set_result_expr
+            negate_i32
             visit_then_match
             visit_then_match_if
             match_then_match)
@@ -317,6 +322,14 @@ struct int_sum_sink {
          5)
   (return))
 
+; // Infer the result of a C++ visit with an MLIR-typed argument.
+; // CHECK-LABEL: func.func @"::foo::negate_i32"
+; // CHECK-SAME: (%arg0: i32) -> !nbdl.cpp<"int">
+; // CHECK: "nbdl.visit"({{%[0-9]+}}, %arg0)
+; // CHECK-SAME: -> !nbdl.cpp<"int">
+(define-fn negate_i32 ((A : i32)) -> (!nbdl.unknown)
+  (return (visit 'foo::negate A)))
+
 ; // Follow a statement visit with a match.
 (define-fn visit_then_match ((S : 'foo::int_pair)
                              (Sink : 'foo::int_sum_sink)) -> ()
@@ -365,6 +378,7 @@ int main() {
   SCHIR_ASSERT(foo::add_two_i32(40) == 42);
   SCHIR_ASSERT(foo::add_one_expr(41) == 42);
   SCHIR_ASSERT(foo::double_add_one(20) == 42);
+  SCHIR_ASSERT(foo::negate_i32(42) == -42);
   {
     std::int32_t dest = 0;
     foo::write_i32(7, &dest);

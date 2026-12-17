@@ -241,42 +241,21 @@ mlir::Type getSingleAlt(mlir::Value V) {
   return getSingleAltT(V.getType());
 }
 
-// Get the C++ typename of a C++ type, a struct with a C++ definition,
-// a raw variant that maps to C++, or a store with a single alternative
-// of any of these, looking up structs in the module of From.
-// Use the unqualified type of a qualified type.
-std::string getCppTypenameT(mlir::Type T, mlir::Operation* From) {
+// Get the typename of a !nbdl.cpp type, of its qualified type, or of a store
+// with it as the single alternative, and an empty string for any other type.
+// Do not accept types that only map to C++; use getMappedCppTypename.
+std::string getCppTypenameT(mlir::Type T) {
   if (auto QT = dyn_cast<nbdl_spec::QualType>(T))
     T = QT.getUnqualifiedType();
   if (auto ST = dyn_cast<nbdl_spec::StoreType>(T))
     T = getSingleAltT(ST);
   if (auto CT = dyn_cast_or_null<nbdl_spec::CppType>(T))
     return CT.getCppTypename().str();
-  if (auto StructT = dyn_cast_or_null<nbdl_spec::StructType>(T))
-    return nbdl_spec::getDefinedStructCppTypename(From, StructT);
-  auto RVT = dyn_cast_or_null<nbdl_spec::RawVariantType>(T);
-  if (!RVT)
-    return {};
-  // Require every struct in the variant to have a C++ definition.
-  bool HasUndefinedStruct = RVT.walk([&](nbdl_spec::StructType StructT) {
-    return nbdl_spec::getDefinedStructCppTypename(From, StructT).empty()
-      ? mlir::WalkResult::interrupt() : mlir::WalkResult::advance();
-  }).wasInterrupted();
-  llvm::SmallString<64> Typename;
-  if (!HasUndefinedStruct && schir::MappableToCpp::lookup(T, Typename))
-    return Typename.str().str();
   return {};
 }
 
-// Get the operation that V is defined in.
-mlir::Operation* getScopeOp(mlir::Value V) {
-  if (mlir::Operation* Op = V.getDefiningOp())
-    return Op;
-  return V.getParentRegion()->getParentOp();
-}
-
 std::string getCppTypename(mlir::Value V) {
-  return getCppTypenameT(V.getType(), getScopeOp(V));
+  return getCppTypenameT(V.getType());
 }
 
 // Get the discard op if the result of the visit is discarded
@@ -575,7 +554,7 @@ constexpr llvm::StringLiteral InvalidArgsAttrName = "nbdl.invalid_args";
 constexpr auto isCppWriteable = [](mlir::Value V) -> bool {
   mlir::Type T = V.getType();
   return isa<nbdl_spec::MemberNameType, nbdl_spec::FuncNameType>(T) ||
-         !getCppTypename(V).empty();
+         !nbdl_spec::getMappedCppTypename(V).empty();
 };
 
 // Inline a visit on a match-fn or closure, or lower a visit on a FuncOp.
@@ -932,7 +911,7 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     for (auto [Arg, ParamT] : llvm::zip(Args, ParamTs)) {
       if (!getCppTypename(Arg).empty() &&
           !needsResolveT(ParamT) &&
-          getCppTypenameT(ParamT, getScopeOp(Arg)).empty()) {
+          getCppTypenameT(ParamT).empty()) {
         Result = true;
         break;
       }
@@ -1773,10 +1752,10 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
     if (auto StructT = dyn_cast<nbdl_spec::StructType>(StoreAltT))
       Def = nbdl_spec::lookupStructLike(Op, StructT);
     bool IsCppAlias = Def && Def.isAlias() && Def.getCpp();
-    bool MayImplementMatch = IsCppAlias ||
-                             !isa<nbdl_spec::StructType>(StoreAltT);
-    std::string CppTypeStr = MayImplementMatch ? getCppTypename(Store)
-                                               : std::string();
+    std::string CppTypeStr = IsCppAlias
+      ? nbdl_spec::getDefinedStructCppTypename(
+          Op, cast<nbdl_spec::StructType>(StoreAltT))
+      : getCppTypename(Store);
     if (IsCppAlias && CppTypeStr.empty())
       return Rewriter.notifyMatchFailure(Op, "alias is forward declared");
     if (!CppTypeStr.empty()) {

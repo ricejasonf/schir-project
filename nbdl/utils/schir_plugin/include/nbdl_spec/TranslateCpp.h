@@ -29,6 +29,10 @@ translate_cpp(schir::LexerWriterFnRef FnRef, mlir::Operation* Op,
 // Provide customization point for writing subexpressions
 using WriteExprFn = llvm::function_ref<void(mlir::Value)>;
 
+// Map the type of V to a C++ typename if it is fully inferred and complete,
+// or return an empty string.
+std::string getMappedCppTypename(mlir::Value V);
+
 // Write the RHS of a nbdl.visit.
 std::pair<llvm::LogicalResult, std::string /*ErrMsg*/>
 writeVisitExpr(nbdl_spec::VisitOp Op, llvm::raw_ostream& OS);
