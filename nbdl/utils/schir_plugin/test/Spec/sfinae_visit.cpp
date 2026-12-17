@@ -38,6 +38,10 @@ int sum(int a, int b) {
   return a + b;
 }
 
+int seven() {
+  return 7;
+}
+
 #pragma schir_scheme
 {
 (import (nbdl spec))
@@ -47,7 +51,8 @@ int sum(int a, int b) {
   test_2
   test_3
   test_4
-  test_5)
+  test_5
+  test_6)
 
 ; // Nullary void returning member function
 (define-match-fn test_1 (store fn)
@@ -101,6 +106,12 @@ int sum(int a, int b) {
        (visit fn (visit 'my::sum x 12))) ; // Sorry
      (else (visit fn 4))))
    (else (visit fn (visit 'my::sum x 100)))))
+
+; // Nullary free function
+(define-match-fn test_6 (fn)
+  (match-cond
+    ((sfinae-visit 'my::seven) => fn)
+    (else (visit fn 1))))
 
 (finalize-module)
 
@@ -180,4 +191,12 @@ int main() {
     SCHIR_ASSERT(result_1 == 100 + 23);
     SCHIR_ASSERT(result_2 == 23 + 12);
   }  
+
+  {
+    int result = 0;
+    my::test_6([&](int x) {
+      result = x;
+    });
+    SCHIR_ASSERT(result == 7);
+  }
 }

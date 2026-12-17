@@ -141,7 +141,12 @@ public:
 
       { // Begin scope for lambda param vars.
         ValueMapScope Scope(ValueMap);
-        OS << "::nbdl::detail::sfinae{[](";
+        OS << "::nbdl::detail::sfinae{[]";
+        // Make a lambda without parameters a template to allow its
+        // requires clause.
+        if (WrapperArgs.empty())
+          OS << "<typename = void>";
+        OS << '(';
         llvm::interleave(WrapperArgs, OS,
             [&](mlir::Value V) {
               OS << "auto&& " << SetLocalVarName(V, "thunk_arg_");
