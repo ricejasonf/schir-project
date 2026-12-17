@@ -38,6 +38,7 @@ extern schir::ContextLocal include_paths;
 extern schir::ContextLocal prebuild_module_path;
 extern schir::ContextLocal prebuild_module_writable;
 extern schir::ContextLocal parse_source_file;
+extern schir::ContextLocal report_error;
 extern schir::ExternFunction compile;
 extern schir::ExternFunction eval;
 extern schir::ExternFunction op_eval;

@@ -120,6 +120,7 @@
     error
     error-with-loc
     error-note
+    report-error
     error-object?
     error-object-message
     error-object-irritants

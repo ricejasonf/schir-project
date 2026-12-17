@@ -109,8 +109,11 @@ public:
     // Capture Inst pointer (by value) to construct SchirClang in lambda procs.
     SchirClangImpl* InstPtr = Inst.get();
 
+    // Report an error object and its notes as diagnostics.
     auto ErrorHandler = [&](schir::Context& C,
                             schir::ValueRefs Args) {
+      if (Args.size() != 1)
+        return C.RaiseError("invalid arity");
       schir::Error* Error = dyn_cast<schir::Error>(Args.front());
       schir::FullSourceLocation EmbeddedLoc;
       llvm::StringRef ErrMsg;

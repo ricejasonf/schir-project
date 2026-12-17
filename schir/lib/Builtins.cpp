@@ -35,6 +35,7 @@ schir::ExternSyntax<>      include;
 schir::ExternSyntax<>      include_ci;
 schir::ExternSyntax<>      include_library_declarations;
 schir::ContextLocal        parse_source_file;
+schir::ContextLocal        report_error;
 
 schir::ExternBuiltinSyntax cond_expand;
 schir::ExternBuiltinSyntax define;
@@ -1720,6 +1721,7 @@ void SCHIR_BASE_LOAD_MODULE(schir::Context& Context) {
     {"error", SCHIR_BASE_VAR(error)},
     {"error-with-loc", SCHIR_BASE_VAR(error_with_loc)},
     {"error-note", SCHIR_BASE_VAR(error_note)},
+    {"report-error", SCHIR_BASE_VAR(report_error).getBinding(Context)},
     {"error-object?", SCHIR_BASE_VAR(is_error_object)},
     {"error-object-message", SCHIR_BASE_VAR(error_object_message)},
     {"error-object-irritants", SCHIR_BASE_VAR(error_object_irritants)},

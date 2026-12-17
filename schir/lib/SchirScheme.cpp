@@ -32,10 +32,7 @@ static ContextLocal PendingTopLevelExprs;
 // Provide an escape proc if the user breaks.
 static ContextLocal ResumeProc;
 
-// Store an ErrorHandler that can be refreshed
-// on the current stack frame.
-// If set, expect it to be
-//  Any<ErrorHandlerFnTy>
+// Store the registered error handler lambda.
 static ContextLocal ErrorHandler;
 
 SchirScheme::SchirScheme(std::unique_ptr<schir::Context> C)
@@ -90,12 +87,13 @@ schir::Lexer SchirScheme::createEmbeddedLexer(uintptr_t ExternalRawLoc,
 void SchirScheme::RegisterErrorHandler(Lambda* Fn) {
   Context& C = getContext();
   // Re-raise after reporting so a raise-continuable never resumes.
+  SCHIR_BASE_VAR(report_error).set(C, Fn);
   Value Handler = C.CreateLambda([](Context& C, ValueRefs Args) {
     C.PushCont([](Context& C, ValueRefs) {
       C.Raise(C.getCapture(0));
     }, CaptureList{Args.front()});
-    C.Apply(C.getCapture(0), Args);
-  }, CaptureList{Fn});
+    C.Apply(SCHIR_BASE_VAR(report_error).get(C), Args);
+  }, CaptureList{});
   ErrorHandler.set(C, Handler);
 }
 
