@@ -2672,6 +2672,24 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
       return std::make_pair(getStoreType(T.getContext(), Alts),
                             mlir::WalkResult::skip());
     });
+  // Canonicalize the types of a variant or report why they are invalid.
+  auto ReplaceVariant = [&]<typename VariantT>(VariantT T) {
+    llvm::SmallVector<mlir::Type, 4> Types;
+    for (mlir::Type AltT : T.getTypes())
+      Types.push_back(Replacer.replace(AltT));
+    auto NewT = VariantT::getChecked([&] { return CurOp->emitError(); },
+                                     T.getContext(), llvm::ArrayRef(Types));
+    // Keep the variant unchanged on error.
+    if (!NewT) {
+      HasError = true;
+      NewT = T;
+    }
+    return std::make_pair(mlir::Type(NewT), mlir::WalkResult::skip());
+  };
+  Replacer.addReplacement(
+    [&](nbdl_spec::RawVariantType T) { return ReplaceVariant(T); });
+  Replacer.addReplacement(
+    [&](nbdl_spec::VariantHolderType T) { return ReplaceVariant(T); });
 
   Root->walk([&](mlir::Operation* Op) {
     CurOp = Op;

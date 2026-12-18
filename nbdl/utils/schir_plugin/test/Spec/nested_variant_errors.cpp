@@ -110,3 +110,49 @@ using duplicate_raw_variant_t = nbdl::raw_variant<int, int>;
   (return))
 (finalize-module)
 }
+
+using int_alias_t = int;
+using raw_variant_t = nbdl::raw_variant<int, float>;
+
+// Reject a raw variant with two names of the same C++ type.
+// CHECK: error: (schir_scheme) nbdl inference passes failed
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:15: note: (schir_scheme) !nbdl.raw_variant has a duplicate type: '!nbdl.cpp<"int">'
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(define-alias duplicate_name_variant (!variant 'int 'int_alias_t))
+(finalize-module)
+}
+
+// Reject a variant holder with two names of the same C++ type.
+// CHECK: error: (schir_scheme) nbdl inference passes failed
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:15: note: (schir_scheme) !nbdl.variant_holder has a duplicate type: '!nbdl.cpp<"int">'
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(define-alias duplicate_name_holder (!variant-holder 'int 'int_alias_t))
+(finalize-module)
+}
+
+// Reject a raw variant with a name of a ::nbdl::raw_variant as an alternative.
+// CHECK: error: (schir_scheme) nbdl inference passes failed
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:15: note: (schir_scheme) !nbdl.raw_variant cannot have a ::nbdl::raw_variant as an alternative: '!nbdl.cpp<"nbdl::raw_variant<int, float>">'
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(define-alias nested_name_variant (!variant 'raw_variant_t 'double))
+(finalize-module)
+}
+
+// Reject a raw variant with two names of the same C++ type as a parameter.
+// CHECK: error: (schir_scheme) nbdl inference passes failed
+// CHECK: nested_variant_errors.cpp:[[@LINE+4]]:12: note: (schir_scheme) !nbdl.raw_variant has a duplicate type: '!nbdl.cpp<"int">'
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(define-fn duplicate_name_param ((V : (!variant 'int 'int_alias_t))) -> ()
+  (match (lift-store V)
+    (else => (lambda (X) (return))))
+  (return))
+(finalize-module)
+}
