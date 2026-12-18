@@ -164,6 +164,13 @@ llvm::LogicalResult checkListenAndNotify(mlir::Operation* Root);
 
 // Erase each notify handler that has no listeners with each call on it.
 void eraseEmptyNotifyHandlers(mlir::Operation* Root);
+
+// Add the patterns that simplify loops to PS.
+void populateLoopPatterns(mlir::RewritePatternSet& PS);
+
+// Simplify every loop (inner loops first) and check the remaining
+// loops after the inference passes.
+llvm::LogicalResult finalizeLoops(mlir::Operation* Root);
 } // namespace nbdl_spec::flatten
 
 #endif

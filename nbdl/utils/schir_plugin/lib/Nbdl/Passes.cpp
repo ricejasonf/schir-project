@@ -1,7 +1,6 @@
 #include "FlattenTransforms.h"
 #include <nbdl_spec/NbdlDialect.h>
 #include <schir/SchirClang.h>
-#include <llvm/ADT/BitVector.h>
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/SmallVector.h>
@@ -86,168 +85,6 @@ nbdl_spec::LoopOp getParentLoopOf(mlir::Operation* Op,
     if (Loop.getFnAttr() == Fn)
       return Loop;
   return {};
-}
-
-// Return true if the flatten pass may inline a visit.
-bool mayInlineVisit(nbdl_spec::VisitOp Op) {
-  if (Op.getSfinae() || Op.getValidCppCrossMap())
-    return false;
-  if (Op.lookupMatchFn() || isClosureType(Op.getFn().getType()))
-    return true;
-  if (Op.lookupCallee())
-    return false;
-  mlir::Type T = Op.getFn().getType();
-  if (mlir::Type AltT = getSingleAltT(T))
-    T = AltT;
-  return needsResolveT(T) || isa<nbdl_spec::FuncNameType>(T);
-}
-
-// Return true if no visit within a loop may be inlined so
-// no visit may become another continue of the loop.
-bool isSettledLoop(nbdl_spec::LoopOp Loop) {
-  return !Loop.walk([](nbdl_spec::VisitOp V) {
-    return mayInlineVisit(V) ? mlir::WalkResult::interrupt()
-                             : mlir::WalkResult::advance();
-  }).wasInterrupted();
-}
-
-// Get the name of a function name, struct name, or member name
-// or a null attribute if V is none of them.
-mlir::Attribute getNameAttr(mlir::Value V) {
-  if (nbdl_spec::FuncNameOp FN = nbdl_spec::getFuncName(V))
-    return FN.getNameAttr();
-  V = nbdl_spec::lookThroughLoopArgs(V);
-  if (auto Op = V.getDefiningOp<nbdl_spec::LiftStoreOp>())
-    V = nbdl_spec::lookThroughLoopArgs(Op.getValue());
-  if (auto MN = V.getDefiningOp<nbdl_spec::MemberNameOp>())
-    return MN.getNameAttr();
-  if (auto SN = V.getDefiningOp<nbdl_spec::StructNameOp>())
-    return SN.getNameAttr();
-  return {};
-}
-
-// Return true if a value is the name of a function-like.
-bool isNameType(mlir::Type T) {
-  if (mlir::Type AltT = getSingleAltT(T))
-    T = AltT;
-  return isa<nbdl_spec::FuncNameType, nbdl_spec::MemberNameType,
-             nbdl_spec::StructNameType, nbdl_spec::ClosureType>(T);
-}
-
-// Return true if every continue of a loop passes a value to the
-// block argument that is the same in every iteration. (ie the block
-// argument itself, the initial value, or the same name.)
-bool isInvariantLoopArg(nbdl_spec::LoopOp Loop, mlir::BlockArgument Arg,
-                        llvm::ArrayRef<nbdl_spec::ContinueOp> Continues) {
-  mlir::Value Init = Loop.getInits()[Arg.getArgNumber()];
-  mlir::Attribute InitName = getNameAttr(Init);
-  return llvm::all_of(Continues, [&](nbdl_spec::ContinueOp C) {
-    mlir::Value V = C.getArgs()[Arg.getArgNumber()];
-    return V == Arg || V == Init || (InitName && getNameAttr(V) == InitName);
-  });
-}
-
-// Inline the body of a loop with no continues or remove each block
-// argument of a loop that is invariant. Return failure if nothing
-// changes.
-llvm::LogicalResult simplifyLoop(nbdl_spec::LoopOp Loop,
-                                 mlir::RewriterBase& Rewriter) {
-  llvm::SmallVector<nbdl_spec::ContinueOp, 4> Continues = getContinues(Loop);
-  mlir::Block& Body = Loop.getBody().front();
-  if (Continues.empty()) {
-    // The body has its own terminator that replaces the loop.
-    Rewriter.inlineBlockBefore(&Body, Loop, Loop.getInits());
-    Rewriter.eraseOp(Loop);
-    return llvm::success();
-  }
-
-  llvm::BitVector Invariant(Body.getNumArguments());
-  for (mlir::BlockArgument Arg : Body.getArguments())
-    Invariant[Arg.getArgNumber()] =
-      isInvariantLoopArg(Loop, Arg, Continues);
-  if (Invariant.none())
-    return llvm::failure();
-
-  for (int I = Invariant.find_last(); I >= 0; I = Invariant.find_prev(I)) {
-    Rewriter.replaceAllUsesWith(Body.getArgument(I), Loop.getInits()[I]);
-    Rewriter.modifyOpInPlace(Loop, [&] { Loop.getInitsMutable().erase(I); });
-    for (nbdl_spec::ContinueOp C : Continues)
-      Rewriter.modifyOpInPlace(C, [&] { C.getArgsMutable().erase(I); });
-  }
-  Rewriter.modifyOpInPlace(Loop, [&] { Body.eraseArguments(Invariant); });
-  return llvm::success();
-}
-
-// Simplify a loop once no visit within it may become a continue.
-struct SimplifySettledLoop : mlir::OpRewritePattern<nbdl_spec::LoopOp> {
-  using mlir::OpRewritePattern<nbdl_spec::LoopOp>::OpRewritePattern;
-
-  llvm::LogicalResult matchAndRewrite(
-      nbdl_spec::LoopOp Op, mlir::PatternRewriter& Rewriter) const override {
-    if (!isSettledLoop(Op))
-      return Rewriter.notifyMatchFailure(Op, "loop may get a continue");
-    return simplifyLoop(Op, Rewriter);
-  }
-};
-
-// Return true if a path through the block may end the loop without
-// continuing it or a loop within it (ie a branch through match
-// operations and loops has a base case or continues a parent loop.)
-bool hasLoopExit(mlir::Block& Block, nbdl_spec::LoopOp Loop) {
-  if (Block.empty())
-    return true;
-  mlir::Operation* Terminator = &Block.back();
-  if (auto Continue = dyn_cast<nbdl_spec::ContinueOp>(Terminator))
-    return Continue.getLoop()->isProperAncestor(Loop);
-  if (!isa<nbdl_spec::MatchOp, nbdl_spec::MatchIfOp,
-           nbdl_spec::LoopOp>(Terminator))
-    return true;
-  return llvm::any_of(Terminator->getRegions(), [&](mlir::Region& R) {
-    return R.empty() || hasLoopExit(R.front(), Loop);
-  });
-}
-
-// Simplify every loop (inner loops first) and check the remaining
-// loops after the inference passes.
-llvm::LogicalResult finalizeLoops(mlir::Operation* Root) {
-  llvm::SmallVector<nbdl_spec::LoopOp, 8> Loops;
-  Root->walk([&](nbdl_spec::LoopOp Loop) { Loops.push_back(Loop); });
-
-  bool HasError = false;
-  mlir::IRRewriter Rewriter(Root->getContext());
-  for (nbdl_spec::LoopOp Loop : Loops) {
-    llvm::SmallVector<nbdl_spec::ContinueOp, 4> Continues =
-      getContinues(Loop);
-    bool IsValid = true;
-    for (mlir::BlockArgument Arg : Loop.getBody().getArguments()) {
-      // A compile time value cannot be carried.
-      if (!isNameType(Arg.getType()))
-        continue;
-      for (nbdl_spec::ContinueOp C : Continues) {
-        if (isInvariantLoopArg(Loop, Arg, C))
-          continue;
-        C.emitError("recursive visit must pass the same function, "
-                    "member name, or closure as argument ")
-          << Arg.getArgNumber();
-        IsValid = false;
-      }
-    }
-    if (IsValid)
-      (void)simplifyLoop(Loop, Rewriter);
-    else
-      HasError = true;
-  }
-  if (HasError)
-    return llvm::failure();
-
-  Root->walk([&](nbdl_spec::LoopOp Loop) {
-    if (!hasLoopExit(Loop.getBody().front(), Loop)) {
-      Loop.emitError("recursive visit has no base case "
-                     "(ie every branch continues a loop)");
-      HasError = true;
-    }
-  });
-  return llvm::failure(HasError);
 }
 
 // Return true if a path through the block may end without a recursive
@@ -800,10 +637,10 @@ public:
     populateInferPatterns(PS, SchirClangOpt.get());
     PS.add<InlineExtract>(Ctx, mlir::PatternBenefit(2));
     PS.add<FlattenExtract>(Ctx);
-    PS.add<SimplifySettledLoop>(Ctx);
     populateMatchPatterns(PS, SchirClangOpt.get());
     populateStorePathPatterns(PS);
     populateListenNotifyPatterns(PS);
+    populateLoopPatterns(PS);
     PS.add<InlineVisit>(SchirClangOpt.get(), Ctx,
                         mlir::PatternBenefit(100));
 
