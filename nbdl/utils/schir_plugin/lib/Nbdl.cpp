@@ -82,8 +82,8 @@ struct NbdlMappableToCpp : schir::MappableToCpp {
     else if (auto RVT = dyn_cast<nbdl_spec::RawVariantType>(T))
       return getVariantCppTypename("::nbdl::raw_variant<", RVT.getTypes(),
                                    Result);
-    else if (auto VT = dyn_cast<nbdl_spec::VariantType>(T))
-      return getVariantCppTypename("::nbdl::variant_holder<", VT.getTypes(),
+    else if (auto VHT = dyn_cast<nbdl_spec::VariantHolderType>(T))
+      return getVariantCppTypename("::nbdl::variant_holder<", VHT.getTypes(),
                                    Result);
     // Map a struct that is visible to C++ to its qualified name.
     else if (auto StructT = dyn_cast<nbdl_spec::StructType>(T);
@@ -771,9 +771,9 @@ void nbdl_spec_struct_init_fns(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateList(Fns));
 }
 
-// Create a !nbdl.variant of mlir.types in order.
-// (variant-type type ...)
-void nbdl_spec_variant_type(schir::Context& C, schir::ValueRefs Args) {
+// Create a !nbdl.variant_holder of mlir.types in order.
+// (variant-holder-type type ...)
+void nbdl_spec_variant_holder_type(schir::Context& C, schir::ValueRefs Args) {
   if (Args.empty())
     return C.RaiseError("expecting at least one type");
   llvm::SmallVector<mlir::Type, 4> Types;
@@ -786,12 +786,12 @@ void nbdl_spec_variant_type(schir::Context& C, schir::ValueRefs Args) {
     Types.push_back(T);
   }
   mlir::MLIRContext* Ctx = C.MLIRContext.get();
-  nbdl_spec::VariantType T;
+  nbdl_spec::VariantHolderType T;
   llvm::LogicalResult Result = mlir_helper::WithDiagnosticsHandler(
     C, C.getLoc(), [&] {
       mlir::Location Loc =
           mlir::OpaqueLoc::get(C.getLoc().getOpaqueEncoding(), Ctx);
-      T = nbdl_spec::VariantType::getChecked(
+      T = nbdl_spec::VariantHolderType::getChecked(
           [&] { return mlir::emitError(Loc); }, Ctx, llvm::ArrayRef(Types));
       return llvm::success(T != nullptr);
     },

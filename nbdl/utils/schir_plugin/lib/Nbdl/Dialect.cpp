@@ -450,7 +450,7 @@ void nbdl_spec::RawVariantType::getNestedTypes(
   llvm::append_range(Result, getTypes());
 }
 
-void nbdl_spec::VariantType::getNestedTypes(
+void nbdl_spec::VariantHolderType::getNestedTypes(
     mlir::ModuleOp, llvm::SmallVectorImpl<mlir::Type>& Result) const {
   llvm::append_range(Result, getTypes());
 }
@@ -815,20 +815,21 @@ llvm::LogicalResult nbdl_spec::RawVariantType::verify(
   return llvm::success();
 }
 
-llvm::LogicalResult nbdl_spec::VariantType::verify(
+llvm::LogicalResult nbdl_spec::VariantHolderType::verify(
     llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,
     llvm::ArrayRef<mlir::Type> Types) {
   if (Types.empty())
-    return EmitError() << "!nbdl.variant needs at least one type";
+    return EmitError() << "!nbdl.variant_holder needs at least one type";
   for (auto [I, T] : llvm::enumerate(Types)) {
     if (schir_common::isPlaceholder(T))
-      return EmitError() << "!nbdl.variant has a placeholder type: " << T;
+      return EmitError()
+        << "!nbdl.variant_holder has a placeholder type: " << T;
     if (llvm::is_contained(Types.take_front(I), T))
-      return EmitError() << "!nbdl.variant has a duplicate type: " << T;
+      return EmitError() << "!nbdl.variant_holder has a duplicate type: " << T;
     if (isStableStruct(T))
       return EmitError()
-        << "!nbdl.variant cannot have a stable struct as an alternative: "
-        << T;
+        << "!nbdl.variant_holder cannot have a stable struct as an "
+           "alternative: " << T;
   }
   return llvm::success();
 }

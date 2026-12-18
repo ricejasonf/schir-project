@@ -44,13 +44,13 @@
 (define-alias stable_alias stable_ctx)
 }
 
-// Reject a stable struct as a variant alternative.
+// Reject a stable struct as a variant holder alternative.
 // expected-error@* {{invalid variant type}}
-// expected-note@*:* {{!nbdl.variant cannot have a stable struct as an alternative: '!nbdl.struct<@stable_ctx, stable>'}}
+// expected-note@*:* {{!nbdl.variant_holder cannot have a stable struct as an alternative: '!nbdl.struct<@stable_ctx, stable>'}}
 #pragma schir_scheme
 {
 (import (nbdl spec))
-(!variant stable_ctx 'int)
+(!variant-holder stable_ctx 'int)
 }
 
 // Report the error of each definition above.

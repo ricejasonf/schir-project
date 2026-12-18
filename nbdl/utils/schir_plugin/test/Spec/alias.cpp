@@ -51,9 +51,9 @@ struct int_sink {
 ; // CHECK-SAME: cpp, sym_name = "::foo::weight"}>
 (define-alias weight 'int)
 ; // CHECK: "nbdl.define_alias"()
-; // CHECK-SAME: <{aliased_type = !nbdl.variant<!nbdl.cpp<"std::monostate">, !nbdl.cpp<"int">>
+; // CHECK-SAME: <{aliased_type = !nbdl.variant_holder<!nbdl.cpp<"std::monostate">, !nbdl.cpp<"int">>
 ; // CHECK-SAME: cpp, sym_name = "::foo::message"}>
-(define-alias message (!variant 'std::monostate 'int))
+(define-alias message (!variant-holder 'std::monostate 'int))
 (define-alias number "std::variant<int, float>")
 
 (define-struct point (X Y)

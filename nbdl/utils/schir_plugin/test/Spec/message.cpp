@@ -71,7 +71,8 @@ namespace foo {
     (member: '.payload topic (init-args: Text Pinned)))
 
   (define-alias message
-    (!variant 'std::monostate reset_count select_room rename_room set_topic))
+    (!variant-holder 'std::monostate
+                     reset_count select_room rename_room set_topic))
 
   (define-context chat_app ()
     (member: '.count 'int (init-args: 5))

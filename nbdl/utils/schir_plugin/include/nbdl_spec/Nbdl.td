@@ -294,9 +294,9 @@ def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant",
   let genVerifyDecl = 1;
 }
 
-def Nbdl_Variant : TypeDef<Nbdl_Dialect, "Variant",
+def Nbdl_VariantHolder : TypeDef<Nbdl_Dialect, "VariantHolder",
     [DeclareTypeInterfaceMethods<Nbdl_HasNestedTypes>]> {
-  let mnemonic = "variant";
+  let mnemonic = "variant_holder";
   let description = [{
     Represent a value that holds a value of one of its types, which are
     distinct and in order, with the semantics of nbdl::variant_holder.

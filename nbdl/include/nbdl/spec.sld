@@ -40,8 +40,8 @@
       (load-builtin "nbdl_run_inference_passes"))
     (define forward-declared-struct-op?
       (load-builtin "nbdl_spec_is_forward_declared_struct"))
-    (define nbdl_spec_variant_type
-      (load-builtin "nbdl_spec_variant_type"))
+    (define nbdl_spec_variant_holder_type
+      (load-builtin "nbdl_spec_variant_holder_type"))
     (define nbdl_spec_type_to_cpp_type
       (load-builtin "nbdl_spec_type_to_cpp_type"))
     (define nbdl_spec_cpp_alias_type
@@ -128,9 +128,10 @@
       (apply nbdl_spec_create_store_type
              (map %cpp-or-type Alts)))
 
-    ;; Create a !nbdl.variant type where string-likes are lifted to C++ types.
-    (define (!variant . Alts)
-      (apply nbdl_spec_variant_type
+    ;; Create a !nbdl.variant_holder type where string-likes are lifted
+    ;; to C++ types.
+    (define (!variant-holder . Alts)
+      (apply nbdl_spec_variant_holder_type
              (map %cpp-or-type Alts)))
 
     ;; Lazily instantiate main module for all definitions.
@@ -2294,7 +2295,7 @@
     !cpp
     &
     const&
-    !variant
+    !variant-holder
     !nbdl.unknown
     !auto
     dump

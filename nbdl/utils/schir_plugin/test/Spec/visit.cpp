@@ -56,7 +56,7 @@ using fav_games = std::unordered_map<std::string, std::string>;
 
   ; // A strong alias to a variant that implements nbdl::match.
   (define-alias message
-    (!variant 'std::monostate message_1 message_2 message_3 message_4))
+    (!variant-holder 'std::monostate message_1 message_2 message_3 message_4))
 
   (define-struct context ()
     (member: '.sum 'int (init-args:))
