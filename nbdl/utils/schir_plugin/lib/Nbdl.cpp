@@ -311,6 +311,32 @@ nbdl_spec::StructType createStructType(schir::Context& C,
       Ctx, mlir::FlatSymbolRefAttr::get(Ctx, SymName),
       Args[1].isTrue(), Args[2].isTrue());
 }
+
+// Create a variant type VariantT of mlir.types in order.
+template <typename VariantT>
+void createVariantType(schir::Context& C, schir::ValueRefs Args) {
+  llvm::SmallVector<mlir::Type, 4> Types;
+  for (schir::Value Arg : Args) {
+    auto T = schir::any_cast<mlir::Type>(Arg);
+    if (!T)
+      return C.RaiseError("expecting a mlir.type: {}", Arg);
+    Types.push_back(T);
+  }
+  mlir::MLIRContext* Ctx = C.MLIRContext.get();
+  VariantT T;
+  llvm::LogicalResult Result = mlir_helper::WithDiagnosticsHandler(
+    C, C.getLoc(), [&] {
+      mlir::Location Loc =
+          mlir::OpaqueLoc::get(C.getLoc().getOpaqueEncoding(), Ctx);
+      T = VariantT::getChecked(
+          [&] { return mlir::emitError(Loc); }, Ctx, llvm::ArrayRef(Types));
+      return llvm::success(T != nullptr);
+    },
+    "invalid variant type");
+  if (llvm::failed(Result))
+    return;
+  C.Cont(C.CreateAny<mlir::Type>(T));
+}
 } // namespace
 
 extern "C" {
@@ -771,34 +797,16 @@ void nbdl_spec_struct_init_fns(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateList(Fns));
 }
 
+// Create a !nbdl.raw_variant of mlir.types in order.
+// (raw-variant-type type ...)
+void nbdl_spec_raw_variant_type(schir::Context& C, schir::ValueRefs Args) {
+  createVariantType<nbdl_spec::RawVariantType>(C, Args);
+}
+
 // Create a !nbdl.variant_holder of mlir.types in order.
 // (variant-holder-type type ...)
 void nbdl_spec_variant_holder_type(schir::Context& C, schir::ValueRefs Args) {
-  if (Args.empty())
-    return C.RaiseError("expecting at least one type");
-  llvm::SmallVector<mlir::Type, 4> Types;
-  for (schir::Value Arg : Args) {
-    auto T = schir::any_cast<mlir::Type>(Arg);
-    if (!T)
-      return C.RaiseError("expecting a mlir.type: {}", Arg);
-    if (llvm::is_contained(Types, T))
-      return C.RaiseError("duplicate type in variant: {}", Arg);
-    Types.push_back(T);
-  }
-  mlir::MLIRContext* Ctx = C.MLIRContext.get();
-  nbdl_spec::VariantHolderType T;
-  llvm::LogicalResult Result = mlir_helper::WithDiagnosticsHandler(
-    C, C.getLoc(), [&] {
-      mlir::Location Loc =
-          mlir::OpaqueLoc::get(C.getLoc().getOpaqueEncoding(), Ctx);
-      T = nbdl_spec::VariantHolderType::getChecked(
-          [&] { return mlir::emitError(Loc); }, Ctx, llvm::ArrayRef(Types));
-      return llvm::success(T != nullptr);
-    },
-    "invalid variant type");
-  if (llvm::failed(Result))
-    return;
-  C.Cont(C.CreateAny<mlir::Type>(T));
+  createVariantType<nbdl_spec::VariantHolderType>(C, Args);
 }
 
 // Get the list of the types of the members of a nbdl.define_struct
