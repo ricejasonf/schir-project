@@ -6,6 +6,7 @@ add_library(Nbdl MODULE Nbdl.cpp
                         Nbdl/Passes.cpp
                         Nbdl/FlattenTransforms/Infer.cpp
                         Nbdl/FlattenTransforms/ListenNotify.cpp
+                        Nbdl/FlattenTransforms/Match.cpp
                         Nbdl/FlattenTransforms/SchirClang.cpp
                         Nbdl/Lower.cpp
                         Nbdl/CAdapter.cpp

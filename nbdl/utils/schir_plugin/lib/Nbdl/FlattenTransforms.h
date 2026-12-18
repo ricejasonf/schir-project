@@ -108,6 +108,9 @@ void populateInferPatterns(mlir::RewritePatternSet& PS, SchirClangMutex* SCM);
 // and that no get on an alias that is not visible to C++ has a key.
 llvm::LogicalResult checkStructGets(mlir::Operation* Root);
 
+// Add the patterns that replace a match with its selected overload to PS.
+void populateMatchPatterns(mlir::RewritePatternSet& PS, SchirClangMutex* SCM);
+
 // Add the patterns that resolve listen and notify to PS.
 void populateListenNotifyPatterns(mlir::RewritePatternSet& PS);
 
