@@ -19,6 +19,9 @@ namespace nbdl_spec::flatten {
 // Return true if Op is within a closure within Root.
 bool isInClosure(mlir::Operation* Op, mlir::Operation* Root);
 
+// Return true if T is a closure (possibly lifted to a store.)
+bool isClosureType(mlir::Type T);
+
 // Prevent patterns from concurrently accessing Clang.
 struct SchirClangMutex {
   std::mutex Mutex;
@@ -97,6 +100,13 @@ public:
 
 template <typename OpTy>
 using OpRewriteSchirClang = RewriteSchirClangBase<mlir::OpRewritePattern<OpTy>>;
+
+// Add the patterns that infer types to PS.
+void populateInferPatterns(mlir::RewritePatternSet& PS, SchirClangMutex* SCM);
+
+// Check that each get on a struct accesses one of its members
+// and that no get on an alias that is not visible to C++ has a key.
+llvm::LogicalResult checkStructGets(mlir::Operation* Root);
 
 // Add the patterns that resolve listen and notify to PS.
 void populateListenNotifyPatterns(mlir::RewritePatternSet& PS);
