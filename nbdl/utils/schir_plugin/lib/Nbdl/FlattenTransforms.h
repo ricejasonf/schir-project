@@ -7,11 +7,96 @@
 #define NBDL_SPEC_LIB_FLATTEN_TRANSFORMS_H
 
 #include <nbdl_spec/NbdlDialect.h>
+#include <schir/SchirClang.h>
+#include <llvm/ADT/STLFunctionalExtras.h>
+#include <llvm/ADT/SmallVector.h>
 #include <mlir/IR/PatternMatch.h>
+#include <mutex>
+#include <string>
+#include <utility>
 
 namespace nbdl_spec::flatten {
 // Return true if Op is within a closure within Root.
 bool isInClosure(mlir::Operation* Op, mlir::Operation* Root);
+
+// Prevent patterns from concurrently accessing Clang.
+struct SchirClangMutex {
+  std::mutex Mutex;
+  schir::SchirClangImpl* Impl;
+
+  SchirClangMutex(schir::SchirClangImpl* Impl)
+    : Impl(Impl)
+  { }
+};
+
+// Get the !nbdl.struct type that a canonical C++ typename names in the
+// module of From or its !nbdl.cpp type if there is none.
+mlir::Type getNamedCppType(mlir::Operation* From, llvm::StringRef Typename);
+
+// Get the name of a template that no other probe uses.
+std::string getUniqueProbeName();
+
+// Get the typename of a !nbdl.cpp type, of its qualified type, or of a store
+// with it as the single alternative, and an empty string for any other type.
+// Do not accept types that only map to C++; use getMappedCppTypename.
+std::string getCppTypenameT(mlir::Type T);
+std::string getCppTypename(mlir::Value V);
+
+// Replace every !nbdl.cpp_alias (including nested types and attributes)
+// with the type of its canonical typename (see getNamedCppType) and every
+// !nbdl.qual_cpp_alias with its !nbdl.qual type. The flatten pass
+// does this before the patterns are applied so they may compare C++ types.
+llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
+                                           SchirClangMutex& SCM);
+
+// Enable some patterns to use our Clang integration
+// to perform introspection on C++.
+class RewriteSchirClangBaseBase {
+  SchirClangMutex* SchirClangOpt;
+  mutable llvm::SmallVector<std::pair<mlir::Type, std::string>, 2>
+    LiteralCppTypenames;
+
+protected:
+  RewriteSchirClangBaseBase(SchirClangMutex* SCM)
+    : SchirClangOpt(SCM)
+  { }
+
+  bool HasSchirClang() const {
+    return static_cast<bool>(SchirClangOpt);
+  }
+
+  std::pair<llvm::LogicalResult, std::string>
+  WithSchirClang(llvm::function_ref<void(schir::SchirClang&)> Fn) const;
+
+  // Add T to Alts once, adding each alternative of a raw variant instead,
+  // and emit an error at Op on failure.
+  llvm::LogicalResult addFlatAlts(mlir::Operation* Op, mlir::Type T,
+                          llvm::SmallVectorImpl<mlir::Type>& Alts) const;
+
+  // Get the store of the flat alternatives of T or null on failure.
+  nbdl_spec::StoreType getFlatStoreType(mlir::Operation* Op,
+                                        mlir::Type T) const;
+
+  // Get the canonical C++ typename of literal type T
+  // or an empty string if it cannot be determined.
+  std::string getLiteralCppTypename(mlir::Location L, mlir::Type T) const;
+};
+
+template <typename Base_>
+class RewriteSchirClangBase : public Base_,
+                              protected RewriteSchirClangBaseBase {
+public:
+  using Base = RewriteSchirClangBase;
+
+  template <typename ...Args>
+  RewriteSchirClangBase(SchirClangMutex* SCM, Args&& ...args)
+    : Base_(std::forward<Args>(args)...)
+    , RewriteSchirClangBaseBase(SCM)
+  { }
+};
+
+template <typename OpTy>
+using OpRewriteSchirClang = RewriteSchirClangBase<mlir::OpRewritePattern<OpTy>>;
 
 // Add the patterns that resolve listen and notify to PS.
 void populateListenNotifyPatterns(mlir::RewritePatternSet& PS);
