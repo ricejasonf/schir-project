@@ -1354,6 +1354,28 @@ llvm::LogicalResult checkStructGets(mlir::Operation* Root) {
   return llvm::failure(HasError);
 }
 
+// Return the first forward-declared struct among T and its nested types.
+nbdl_spec::StructType findForwardDeclaredStruct(
+    mlir::ModuleOp M, mlir::Type T,
+    llvm::SmallPtrSetImpl<mlir::Type>& Visited) {
+  if (!Visited.insert(T).second)
+    return {};
+  if (auto StructT = dyn_cast<nbdl_spec::StructType>(T)) {
+    nbdl_spec::StructLike Def = nbdl_spec::lookupStructLike(M, StructT);
+    if (Def && Def.isForwardDeclared())
+      return StructT;
+  }
+  auto HasNested = dyn_cast<nbdl_spec::HasNestedTypes>(T);
+  if (!HasNested)
+    return {};
+  llvm::SmallVector<mlir::Type, 4> Nested;
+  HasNested.getNestedTypes(M, Nested);
+  for (mlir::Type SubT : Nested)
+    if (auto Found = findForwardDeclaredStruct(M, SubT, Visited))
+      return Found;
+  return {};
+}
+
 // Attach a note to Diag at the first visit in Root with an unresolved
 // result and an argument whose type contains a forward-declared struct.
 void attachIncompleteVisitArgNote(mlir::InFlightDiagnostic& Diag,
@@ -1361,14 +1383,11 @@ void attachIncompleteVisitArgNote(mlir::InFlightDiagnostic& Diag,
   Root->walk([&](nbdl_spec::VisitOp Visit) {
     if (!schir_common::isPlaceholder(Visit.getType()))
       return mlir::WalkResult::advance();
+    auto M = Visit->getParentOfType<mlir::ModuleOp>();
+    llvm::SmallPtrSet<mlir::Type, 8> Visited;
     for (mlir::Value Arg : Visit.getArgs()) {
-      nbdl_spec::StructType Incomplete;
-      Arg.getType().walk([&](nbdl_spec::StructType StructT) {
-        nbdl_spec::StructLike Def = nbdl_spec::lookupStructLike(Visit, StructT);
-        if (!Incomplete && Def && Def.isForwardDeclared())
-          Incomplete = StructT;
-      });
-      if (Incomplete) {
+      if (auto Incomplete =
+            findForwardDeclaredStruct(M, Arg.getType(), Visited)) {
         Diag.attachNote(Visit.getLoc())
           << "visit argument has incomplete type: "
           << Incomplete.getName().getValue();
