@@ -173,6 +173,11 @@ StructLike lookupStructLike(mlir::Operation* From, StructType T);
 // in module M.
 StructLike lookupStructLike(mlir::ModuleOp M, StructType T);
 
+// Look up the type of the C++-visible struct or alias with the canonical
+// C++ typename Typename in the module of From.
+StructType lookupCppStructType(mlir::Operation* From,
+                               llvm::StringRef Typename);
+
 // Get the C++ typename of a struct type that has a C++ definition
 // or an empty string if it has none.
 std::string getDefinedStructCppTypename(mlir::Operation* From, StructType T);

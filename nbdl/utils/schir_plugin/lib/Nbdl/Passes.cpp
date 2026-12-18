@@ -70,6 +70,15 @@ std::string canonicalizeCppTypename(schir::SchirClang& SchirClang,
   return SchirClang.ParseType(Loc, Typename, Quals);
 }
 
+// Get the !nbdl.struct type that a canonical C++ typename names in the
+// module of From or its !nbdl.cpp type if there is none.
+mlir::Type getNamedCppType(mlir::Operation* From, llvm::StringRef Typename) {
+  if (nbdl_spec::StructType StructT =
+        nbdl_spec::lookupCppStructType(From, Typename))
+    return StructT;
+  return nbdl_spec::CppType::get(From->getContext(), Typename);
+}
+
 // Get the SchirClang source location of L.
 schir::SourceLocation getSchirLoc(mlir::Location L) {
   return schir::SourceLocation(mlir::OpaqueLoc
@@ -85,11 +94,11 @@ std::string getUniqueProbeName() {
 
 // Add T to Alts once, adding each alternative of a !nbdl.raw_variant
 // or a ::nbdl::raw_variant instead.
-void addFlatAlts(schir::SchirClang& SchirClang, schir::SourceLocation Loc,
+void addFlatAlts(schir::SchirClang& SchirClang, mlir::Operation* Op,
                  mlir::Type T, llvm::SmallVectorImpl<mlir::Type>& Alts) {
   if (auto RVT = dyn_cast<nbdl_spec::RawVariantType>(T)) {
     for (mlir::Type AltT : RVT.getTypes())
-      addFlatAlts(SchirClang, Loc, AltT, Alts);
+      addFlatAlts(SchirClang, Op, AltT, Alts);
     return;
   }
   if (!nbdl_spec::isRawVariantCppType(T)) {
@@ -103,14 +112,14 @@ void addFlatAlts(schir::SchirClang& SchirClang, schir::SourceLocation Loc,
                      cast<nbdl_spec::CppType>(T).getCppTypename().str() +
                      "*>(nullptr))";
   llvm::SmallVector<std::vector<std::string>, 1> Results;
-  SchirClang.TemplateProbe(Results, Loc, ProbeName, Expr);
+  SchirClang.TemplateProbe(Results, getSchirLoc(Op->getLoc()), ProbeName,
+                           Expr);
   llvm::SmallVector<mlir::Type, 4> VariantAlts;
   for (std::vector<std::string>& Result : Results)
     for (std::string& Alt : Result) {
       if (SchirClang.HasError())
         return;
-      addFlatAlts(SchirClang, Loc,
-                  nbdl_spec::CppType::get(T.getContext(), Alt), VariantAlts);
+      addFlatAlts(SchirClang, Op, getNamedCppType(Op, Alt), VariantAlts);
     }
   // Reject a variant whose flat alternatives are a single type.
   if (!SchirClang.HasError() && VariantAlts.size() < 2)
@@ -157,12 +166,12 @@ protected:
                           llvm::SmallVectorImpl<mlir::Type>& Alts) const {
     if (!nbdl_spec::isRawVariantCppType(T)) {
       schir::SchirClang NoClang;
-      ::addFlatAlts(NoClang, {}, T, Alts);
+      ::addFlatAlts(NoClang, Op, T, Alts);
       return llvm::success();
     }
     auto [SCResult, ErrorMsg] = WithSchirClang(
       [&](schir::SchirClang& SchirClang) {
-        ::addFlatAlts(SchirClang, getSchirLoc(Op->getLoc()), T, Alts);
+        ::addFlatAlts(SchirClang, Op, T, Alts);
       });
     if (llvm::succeeded(SCResult))
       return llvm::success();
@@ -944,7 +953,6 @@ struct InferVisitResultType : OpRewriteSchirClang<nbdl_spec::VisitOp> {
     if (isClosureType(Op.getFn().getType()))
       return Rewriter.notifyMatchFailure(Op, "callee is a closure");
 
-    mlir::MLIRContext* Ctx = Op.getContext();
     mlir::Type NewT;
 
     if (mlir::func::FuncOp F = Op.lookupCallee()) {
@@ -987,7 +995,7 @@ struct InferVisitResultType : OpRewriteSchirClang<nbdl_spec::VisitOp> {
         return llvm::failure();
       }
 
-      NewT = nbdl_spec::CppType::get(Ctx, Typename);
+      NewT = getNamedCppType(Op, Typename);
     }
 
     if (NewT) {
@@ -1030,7 +1038,7 @@ struct InferMatchIfThenArgType
              CondTypeStr.ends_with(">") && "expecting sfinae_result");
 
       llvm::StringRef Inner = CondTypeStr.drop_front(Prefix.size()).drop_back(1);
-      NewThenArgT = nbdl_spec::CppType::get(Op.getContext(), Inner);
+      NewThenArgT = getNamedCppType(Op, Inner);
     }
 
     Rewriter.modifyOpInPlace(Op, [&] { ThenArg.setType(NewThenArgT); });
@@ -1082,7 +1090,7 @@ struct InferMatchEachArgType
         Op.emitError("clang expr type yielded empty string");
         return llvm::failure();
       }
-      ElementT = nbdl_spec::CppType::get(Op.getContext(), Typename);
+      ElementT = getNamedCppType(Op, Typename);
     } else {
       Op.emitError("unsupported range type for match_each: ") << RangeT;
       return llvm::failure();
@@ -1449,8 +1457,7 @@ struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
       return llvm::failure();
     }
 
-    auto NewStoreT = getFlatStoreType(Op,
-        nbdl_spec::CppType::get(Op.getContext(), Typename));
+    auto NewStoreT = getFlatStoreType(Op, getNamedCppType(Op, Typename));
     if (!NewStoreT)
       return llvm::failure();
     Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewStoreT); });
@@ -1491,33 +1498,40 @@ struct InferGetType : OpRewriteSchirClang<nbdl_spec::GetOp> {
 struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
   using Base::Base;
 
-  // Get the C++ typenames of every alternative of a store
-  // returning false if any are not C++ types.
+  // Get every alternative of a store returning false if any are
+  // not visible to C++.
   static bool getCppAlts(mlir::Value V,
-                         llvm::SmallVectorImpl<llvm::StringRef>& Results) {
+                         llvm::SmallVectorImpl<mlir::Type>& Results) {
     auto ST = dyn_cast<nbdl_spec::StoreType>(V.getType());
     if (!ST || ST.getAlts().empty())
       return false;
     for (mlir::TypeAttr TA : ST.getAlts()) {
-      auto CT = dyn_cast<nbdl_spec::CppType>(TA.getValue());
-      if (!CT)
+      mlir::Type T = TA.getValue();
+      auto StructT = dyn_cast<nbdl_spec::StructType>(T);
+      if (!isa<nbdl_spec::CppType>(T) && !(StructT && StructT.getCpp()))
         return false;
-      Results.push_back(CT.getCppTypename());
+      Results.push_back(T);
     }
     return true;
   }
 
-  // Get the C++ typenames of a key that is a store or a C++ tag
-  // returning false if any are not C++ types.
-  static bool getKeyCppAlts(mlir::Value Key,
-                            llvm::SmallVectorImpl<llvm::StringRef>& Results) {
-    auto Tag = dyn_cast<nbdl_spec::TagType>(Key.getType());
-    if (!Tag)
-      return getCppAlts(Key, Results);
-    auto CT = dyn_cast<nbdl_spec::CppType>(Tag.getType().getValue());
-    if (!CT)
+  // Get the C++ typename of every alternative of a store or of a tag
+  // returning false if any has no C++ definition.
+  static bool getTypenames(mlir::Operation* Op, mlir::Value V,
+                           llvm::SmallVectorImpl<std::string>& Results) {
+    llvm::SmallVector<mlir::Type, 4> Alts;
+    if (auto Tag = dyn_cast<nbdl_spec::TagType>(V.getType()))
+      Alts.push_back(Tag.getType().getValue());
+    else if (!getCppAlts(V, Alts))
       return false;
-    Results.push_back(CT.getCppTypename());
+    for (mlir::Type AltT : Alts) {
+      auto StructT = dyn_cast<nbdl_spec::StructType>(AltT);
+      Results.push_back(StructT
+        ? nbdl_spec::getDefinedStructCppTypename(Op, StructT)
+        : getCppTypenameT(AltT));
+      if (Results.back().empty())
+        return false;
+    }
     return true;
   }
 
@@ -1535,7 +1549,7 @@ struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
 
     // The alternatives handled by the previous overloads
     // which must all be resolved C++ types.
-    llvm::SmallVector<llvm::StringRef, 4> HandledAlts;
+    llvm::SmallVector<mlir::Type, 4> HandledAlts;
     for (mlir::Region& Prev : Overloads.drop_back()) {
       if (Prev.empty() || Prev.getNumArguments() != 1 ||
           !getCppAlts(Prev.getArgument(0), HandledAlts))
@@ -1543,20 +1557,20 @@ struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
             "previous overloads are not resolved C++ types");
     }
 
-    llvm::SmallVector<llvm::StringRef, 4> StoreAlts;
-    if (!getCppAlts(Op.getStore(), StoreAlts))
+    llvm::SmallVector<std::string, 4> StoreAlts;
+    if (!getTypenames(Op, Op.getStore(), StoreAlts))
       return Rewriter.notifyMatchFailure(Op, "store alts not resolved");
     // An empty key string denotes the unit key.
-    llvm::SmallVector<llvm::StringRef, 4> KeyAlts;
+    llvm::SmallVector<std::string, 4> KeyAlts;
     if (Op.hasUnitKey())
       KeyAlts.push_back({});
-    else if (!getKeyCppAlts(Op.getKey(), KeyAlts))
+    else if (!getTypenames(Op, Op.getKey(), KeyAlts))
       return Rewriter.notifyMatchFailure(Op, "key alts not resolved");
 
     schir::SourceLocation Loc(mlir::OpaqueLoc
         ::getUnderlyingLocationOrNull<
           schir::SourceLocationEncoding*>(Op.getLoc()));
-    llvm::SmallVector<std::string, 4> Alts;
+    llvm::SmallVector<mlir::Type, 4> Alts;
     auto [SCResult, ErrorMsg] = WithSchirClang(
       [&](schir::SchirClang& SchirClang) {
         for (llvm::StringRef StoreAlt : StoreAlts) {
@@ -1576,9 +1590,10 @@ struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
               return;
             for (std::vector<std::string>& Result : Results)
               for (std::string& Alt : Result)
-                if (!llvm::is_contained(Alts, Alt) &&
-                    !llvm::is_contained(HandledAlts, Alt))
-                  Alts.push_back(std::move(Alt));
+                if (mlir::Type AltT = getNamedCppType(Op, Alt);
+                    !llvm::is_contained(Alts, AltT) &&
+                    !llvm::is_contained(HandledAlts, AltT))
+                  Alts.push_back(AltT);
           }
         }
       });
@@ -1599,11 +1614,9 @@ struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
       return llvm::success();
     }
 
-    mlir::MLIRContext* Ctx = Op.getContext();
     llvm::SmallVector<nbdl_spec::StoreType, 4> AltStoreTs;
-    for (llvm::StringRef Alt : Alts) {
-      AltStoreTs.push_back(getFlatStoreType(Op,
-            nbdl_spec::CppType::get(Ctx, Alt)));
+    for (mlir::Type AltT : Alts) {
+      AltStoreTs.push_back(getFlatStoreType(Op, AltT));
       if (!AltStoreTs.back())
         return llvm::failure();
     }
@@ -1658,7 +1671,7 @@ struct InferConstexprType : OpRewriteSchirClang<nbdl_spec::ConstexprOp> {
       return llvm::failure();
     }
 
-    auto NewT = nbdl_spec::CppType::get(Op.getContext(), Typename);
+    mlir::Type NewT = getNamedCppType(Op, Typename);
     Rewriter.modifyOpInPlace(Op, [&] { Op.getResult().setType(NewT); });
     return llvm::success();
   }
@@ -2588,7 +2601,7 @@ llvm::LogicalResult resolveStorePaths(mlir::Operation* Root) {
 }
 
 // Replace every !nbdl.cpp_alias (including nested types and attributes)
-// with the !nbdl.cpp type of its canonical typename and every
+// with the type of its canonical typename (see getNamedCppType) and every
 // !nbdl.qual_cpp_alias with its !nbdl.qual type. The flatten pass
 // does this before the patterns are applied so they may compare C++ types.
 llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
@@ -2617,7 +2630,7 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
       auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
         [&](schir::SchirClang& SchirClang) {
           schir::CVRefQualifiers Quals;
-          auto CppT = nbdl_spec::CppType::get(Ctx,
+          mlir::Type CppT = getNamedCppType(CurOp,
               canonicalizeCppTypename(SchirClang, CurOp->getLoc(), Typename,
                                       &Quals));
           if (SchirClang.HasError() ||
@@ -2651,21 +2664,13 @@ llvm::LogicalResult canonicalizeCppAliases(mlir::Operation* Root,
       if (HasError)
         return std::make_pair(mlir::Type(T), mlir::WalkResult::skip());
       llvm::SmallVector<mlir::Type, 4> Alts;
-      std::string Error;
-      if (llvm::any_of(CanonicalAlts, nbdl_spec::isRawVariantCppType)) {
-        auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
-          [&](schir::SchirClang& SchirClang) {
-            for (mlir::Type AltT : CanonicalAlts)
-              addFlatAlts(SchirClang, getSchirLoc(CurOp->getLoc()), AltT,
-                          Alts);
-          });
-        if (llvm::failed(SCResult))
-          Error = std::move(ErrorMsg);
-      } else {
-        Alts = std::move(CanonicalAlts);
-      }
-      if (!Error.empty()) {
-        CurOp->emitError("clang variant probe failed: ") << Error;
+      auto [SCResult, ErrorMsg] = withSchirClang(&SCM,
+        [&](schir::SchirClang& SchirClang) {
+          for (mlir::Type AltT : CanonicalAlts)
+            addFlatAlts(SchirClang, CurOp, AltT, Alts);
+        });
+      if (llvm::failed(SCResult)) {
+        CurOp->emitError("clang variant probe failed: ") << ErrorMsg;
         HasError = true;
         return std::make_pair(mlir::Type(T), mlir::WalkResult::skip());
       }

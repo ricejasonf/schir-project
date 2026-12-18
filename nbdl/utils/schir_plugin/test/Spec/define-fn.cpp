@@ -174,11 +174,11 @@ struct int_sum_sink {
 ; // The match-fn is inlined lifting the arguments to stores.
 ; // The results of get are then inferred so the matches are inlined.
 ; // CHECK-LABEL: func.func @"::foo::store_sum"
-; // CHECK-SAME: (%arg0: !nbdl.cpp<"foo::context">,
+; // CHECK-SAME: (%arg0: !nbdl.struct<@"::foo::context", cpp>,
 ; // CHECK-SAME: %arg1: !nbdl.cpp<"foo::int_sink">) {
 ; // CHECK-NOT: "nbdl.func_name"() <{name = @sum_foo_bar}>
 ; // CHECK: [[CTX:%[0-9]+]] = "nbdl.lift_store"(%arg0)
-; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"foo::context">>
+; // CHECK-SAME: -> !nbdl.store<!nbdl.struct<@"::foo::context", cpp>>
 ; // CHECK-NEXT: [[SINK:%[0-9]+]] = "nbdl.lift_store"(%arg1)
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"foo::int_sink">>
 ; // CHECK: "nbdl.get"([[CTX]],

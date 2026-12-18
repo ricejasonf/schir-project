@@ -549,7 +549,7 @@ void nbdl_spec_type_to_cpp_type(schir::Context& C, schir::ValueRefs Args) {
 }
 
 // Create a !nbdl.cpp_alias type from a string-like C++ typename.
-// Its typename is canonicalized to a !nbdl.cpp type by the flatten pass.
+// Leave canonicalizing its typename to the flatten pass.
 // (cpp-alias-type typename)
 void nbdl_spec_cpp_alias_type(schir::Context& C, schir::ValueRefs Args) {
   if (Args.size() != 1)

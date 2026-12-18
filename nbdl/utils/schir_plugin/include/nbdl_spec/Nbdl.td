@@ -125,7 +125,9 @@ def Nbdl_CppAlias : TypeDef<Nbdl_Dialect, "CppAlias", [Nbdl_CppLike]> {
   let description = [{
     Represent a C++ typename as it is written which is not necessarily
     canonical (or even valid.) The flatten pass replaces it with the
-    !nbdl.cpp type of the canonical typename.
+    !nbdl.struct type of the C++-visible struct or alias in the module
+    with the canonical typename or with the !nbdl.cpp type of the
+    canonical typename if there is none.
   }];
   let parameters = (ins StringRefParameter<>:$cpp_typename);
   let assemblyFormat = "`<` $cpp_typename `>`";

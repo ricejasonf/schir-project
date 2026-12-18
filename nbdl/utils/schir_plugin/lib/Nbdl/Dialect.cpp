@@ -213,6 +213,16 @@ llvm::LogicalResult nbdl_spec::QualType::verify(
   return mlir::success();
 }
 
+nbdl_spec::StructType
+nbdl_spec::lookupCppStructType(mlir::Operation* From,
+                               llvm::StringRef Typename) {
+  auto M = From->getParentOfType<mlir::ModuleOp>();
+  if (!M)
+    return {};
+  auto Def = M.lookupSymbol<StructLike>(("::" + Typename).str());
+  return Def && Def.getCpp() ? Def.getStructType() : StructType();
+}
+
 std::string nbdl_spec::getDefinedStructCppTypename(mlir::Operation* From,
                                                    StructType T) {
   if (!T.getCpp())

@@ -66,3 +66,16 @@
   (return))
 (finalize-module)
 }
+
+// Reject a raw variant with both names of a struct.
+// expected-error@* {{nbdl inference passes failed}}
+// expected-note@+7 {{!nbdl.raw_variant has a duplicate type: '!nbdl.struct<@"::named_s", cpp>'}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(export-cpp named_s)
+(define-struct named_s (X)
+  (member: '.x 'int (init-args: X)))
+(define-alias two_names (!variant 'named_s named_s))
+(finalize-module)
+}
