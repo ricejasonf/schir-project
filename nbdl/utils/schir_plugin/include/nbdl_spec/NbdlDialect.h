@@ -209,6 +209,19 @@ bool isStableRef(mlir::Type T);
 // captured by the op directly after it.
 bool isPureCapture(mlir::Value V);
 
+// Return true if T is a placeholder or a
+// !nbdl.store with no resolved alternatives.
+bool needsResolveT(mlir::Type T);
+inline bool needsResolve(mlir::Value V) {
+  return needsResolveT(V.getType());
+}
+
+// Get the single alternative of a store type or null if there is none.
+mlir::Type getSingleAltT(mlir::Type T);
+inline mlir::Type getSingleAlt(mlir::Value V) {
+  return getSingleAltT(V.getType());
+}
+
 // Get the unqualified type of a !nbdl.qual or T if it is not one.
 mlir::Type removeCVRef(mlir::Type T);
 

@@ -906,13 +906,19 @@ bool nbdl_spec::LiftStoreOp::isCompatibleReturnTypes(mlir::TypeRange Inferred,
   return Inferred.front() == Actual.front();
 }
 
-// Return true if T is not yet inferred (ie a placeholder or
-// a !nbdl.store with no resolved alternatives.)
-static bool needsResolveT(mlir::Type T) {
+bool nbdl_spec::needsResolveT(mlir::Type T) {
   if (schir_common::isPlaceholder(T))
     return true;
-  auto ST = llvm::dyn_cast<nbdl_spec::StoreType>(T);
+  auto ST = llvm::dyn_cast<StoreType>(T);
   return ST && ST.getAlts().empty();
+}
+
+mlir::Type nbdl_spec::getSingleAltT(mlir::Type T) {
+  auto ST = llvm::dyn_cast<StoreType>(T);
+  if (ST && ST.getAlts().size() == 1)
+    return ST.getAlts().front().getValue();
+  else
+    return mlir::Type();
 }
 
 mlir::Type nbdl_spec::getExtractedType(VisitOp Visit) {
@@ -932,8 +938,8 @@ static llvm::LogicalResult verifyLoopCarriedTypes(mlir::Operation* Op,
       << " loop-carried values but got " << Values.size();
   for (auto [I, V, Arg] : llvm::enumerate(Values, Body.getArguments())) {
     mlir::Type T = V.getType();
-    if (T != Arg.getType() && !needsResolveT(T) &&
-        !needsResolveT(Arg.getType()))
+    if (T != Arg.getType() && !nbdl_spec::needsResolveT(T) &&
+        !nbdl_spec::needsResolveT(Arg.getType()))
       return Op->emitOpError("type of loop-carried value ") << I << " ("
         << T << ") does not match the type of the loop argument ("
         << Arg.getType() << ")";
@@ -1010,7 +1016,7 @@ static mlir::Type getDecayedKeyType(mlir::MLIRContext* Ctx, mlir::Value Key) {
   if (auto ST = llvm::dyn_cast<nbdl_spec::StoreType>(T);
       ST && ST.getAlts().size() == 1)
     T = ST.getAlts().front().getValue();
-  if (needsResolveT(T))
+  if (nbdl_spec::needsResolveT(T))
     return {};
   if (auto CT = llvm::dyn_cast<nbdl_spec::CppType>(T)) {
     llvm::StringRef Typename = CT.getCppTypename();
