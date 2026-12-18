@@ -8,6 +8,7 @@ add_library(Nbdl MODULE Nbdl.cpp
                         Nbdl/FlattenTransforms/ListenNotify.cpp
                         Nbdl/FlattenTransforms/Match.cpp
                         Nbdl/FlattenTransforms/SchirClang.cpp
+                        Nbdl/FlattenTransforms/StorePath.cpp
                         Nbdl/Lower.cpp
                         Nbdl/CAdapter.cpp
                         Nbdl/Path.cpp

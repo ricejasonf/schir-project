@@ -22,6 +22,10 @@ bool isInClosure(mlir::Operation* Op, mlir::Operation* Root);
 // Return true if T is a closure (possibly lifted to a store.)
 bool isClosureType(mlir::Type T);
 
+// Get the continues of a loop.
+llvm::SmallVector<nbdl_spec::ContinueOp, 4>
+getContinues(nbdl_spec::LoopOp Loop);
+
 // Prevent patterns from concurrently accessing Clang.
 struct SchirClangMutex {
   std::mutex Mutex;
@@ -110,6 +114,29 @@ llvm::LogicalResult checkStructGets(mlir::Operation* Root);
 
 // Add the patterns that replace a match with its selected overload to PS.
 void populateMatchPatterns(mlir::RewritePatternSet& PS, SchirClangMutex* SCM);
+
+// Add the patterns that resolve the paths, parents, and roots of stores to PS.
+void populateStorePathPatterns(mlir::RewritePatternSet& PS);
+
+// Resolve the parents of stores and forward matches on store_compose
+// once the loops are finalized (ie their invariant arguments are removed.)
+llvm::LogicalResult resolveStoreParents(mlir::Operation* Root);
+
+// Check that every block argument of store type outside of a match-fn
+// is introduced by a match-like operation and that every get_parent
+// and get_root outside of a match-fn is resolved.
+llvm::LogicalResult checkStoreParents(mlir::Operation* Root);
+
+// Report each path match outside of a match-fn
+// that the flatten pass did not expand.
+llvm::LogicalResult checkMatchPaths(mlir::Operation* Root);
+
+// Set the result type of each get_path outside of a match-fn
+// that the flatten pass left unresolved or report why it cannot be.
+llvm::LogicalResult resolveStorePaths(mlir::Operation* Root);
+
+// Report each store_compose result that is returned or stored.
+llvm::LogicalResult checkStoreComposeEscapes(mlir::Operation* Root);
 
 // Add the patterns that resolve listen and notify to PS.
 void populateListenNotifyPatterns(mlir::RewritePatternSet& PS);
