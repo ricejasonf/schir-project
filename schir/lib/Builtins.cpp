@@ -378,7 +378,8 @@ void define_library(Context& C, ValueRefs Args) {
   }
   Value NameSpec;
   Pair* LibraryDecls;
-  if (Pair* P2 = dyn_cast<Pair>(P->Cdr)) {
+  // Strip syntactic closures to give the library its own scope.
+  if (Pair* P2 = dyn_cast<Pair>(C.RebuildLiteral(P->Cdr))) {
     NameSpec = P2->Car;
     LibraryDecls = dyn_cast<Pair>(P2->Cdr);
     if (!LibraryDecls) {
