@@ -17,14 +17,31 @@
 
 namespace nbdl_spec::flatten {
 // Return true if Op is within a closure within Root.
-bool isInClosure(mlir::Operation* Op, mlir::Operation* Root);
+inline bool isInClosure(mlir::Operation* Op, mlir::Operation* Root) {
+  for (mlir::Operation* Parent = Op->getParentOp();
+       Parent && Parent != Root; Parent = Parent->getParentOp())
+    if (isa<nbdl_spec::ClosureOp>(Parent))
+      return true;
+  return false;
+}
 
 // Return true if T is a closure (possibly lifted to a store.)
-bool isClosureType(mlir::Type T);
+inline bool isClosureType(mlir::Type T) {
+  if (mlir::Type AltT = nbdl_spec::getSingleAltT(T))
+    T = AltT;
+  return isa<nbdl_spec::ClosureType>(T);
+}
 
 // Get the continues of a loop.
-llvm::SmallVector<nbdl_spec::ContinueOp, 4>
-getContinues(nbdl_spec::LoopOp Loop);
+inline llvm::SmallVector<nbdl_spec::ContinueOp, 4>
+getContinues(nbdl_spec::LoopOp Loop) {
+  llvm::SmallVector<nbdl_spec::ContinueOp, 4> Continues;
+  Loop.walk([&](nbdl_spec::ContinueOp C) {
+    if (C.getLoop() == Loop)
+      Continues.push_back(C);
+  });
+  return Continues;
+}
 
 // Prevent patterns from concurrently accessing Clang.
 struct SchirClangMutex {

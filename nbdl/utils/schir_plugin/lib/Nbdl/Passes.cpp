@@ -31,31 +31,6 @@ using nbdl_spec::needsResolve;
 using nbdl_spec::needsResolveT;
 using namespace nbdl_spec::flatten;
 
-bool nbdl_spec::flatten::isInClosure(mlir::Operation* Op,
-                                     mlir::Operation* Root) {
-  for (mlir::Operation* Parent = Op->getParentOp();
-       Parent && Parent != Root; Parent = Parent->getParentOp())
-    if (isa<nbdl_spec::ClosureOp>(Parent))
-      return true;
-  return false;
-}
-
-bool nbdl_spec::flatten::isClosureType(mlir::Type T) {
-  if (mlir::Type AltT = getSingleAltT(T))
-    T = AltT;
-  return isa<nbdl_spec::ClosureType>(T);
-}
-
-llvm::SmallVector<nbdl_spec::ContinueOp, 4>
-nbdl_spec::flatten::getContinues(nbdl_spec::LoopOp Loop) {
-  llvm::SmallVector<nbdl_spec::ContinueOp, 4> Continues;
-  Loop.walk([&](nbdl_spec::ContinueOp C) {
-    if (C.getLoop() == Loop)
-      Continues.push_back(C);
-  });
-  return Continues;
-}
-
 namespace {
 // Get the discard op if the result of the visit is discarded
 // as the terminator of its block (ie it is in tail position.)
