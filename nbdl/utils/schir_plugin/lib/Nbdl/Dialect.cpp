@@ -801,6 +801,8 @@ llvm::LogicalResult nbdl_spec::RawVariantType::verify(
   if (Types.size() < 2)
     return EmitError() << "!nbdl.raw_variant needs at least two types";
   for (auto [I, T] : llvm::enumerate(Types)) {
+    if (schir_common::isPlaceholder(T))
+      return EmitError() << "!nbdl.raw_variant has a placeholder type: " << T;
     if (llvm::failed(verifyFlatAlt(EmitError, "!nbdl.raw_variant", T)))
       return llvm::failure();
     if (llvm::is_contained(Types.take_front(I), T))
@@ -819,6 +821,8 @@ llvm::LogicalResult nbdl_spec::VariantType::verify(
   if (Types.empty())
     return EmitError() << "!nbdl.variant needs at least one type";
   for (auto [I, T] : llvm::enumerate(Types)) {
+    if (schir_common::isPlaceholder(T))
+      return EmitError() << "!nbdl.variant has a placeholder type: " << T;
     if (llvm::is_contained(Types.take_front(I), T))
       return EmitError() << "!nbdl.variant has a duplicate type: " << T;
     if (isStableStruct(T))
@@ -826,6 +830,15 @@ llvm::LogicalResult nbdl_spec::VariantType::verify(
         << "!nbdl.variant cannot have a stable struct as an alternative: "
         << T;
   }
+  return llvm::success();
+}
+
+llvm::LogicalResult nbdl_spec::TupleType::verify(
+    llvm::function_ref<mlir::InFlightDiagnostic()> EmitError,
+    llvm::ArrayRef<mlir::Type> Types) {
+  for (mlir::Type T : Types)
+    if (schir_common::isPlaceholder(T))
+      return EmitError() << "!nbdl.tuple has a placeholder type: " << T;
   return llvm::success();
 }
 

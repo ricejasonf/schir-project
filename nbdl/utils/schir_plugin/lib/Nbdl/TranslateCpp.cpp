@@ -1357,21 +1357,30 @@ translate_cpp(schir::LexerWriterFnRef LexerWriter, mlir::Operation* Op,
   }
 }
 
+// Return true if T and its nested types are resolved and every struct
+// among them has a C++ definition.
+static bool isDefinedInCpp(mlir::Operation* From, mlir::Type T) {
+  if (schir_common::isPlaceholder(T))
+    return false;
+  if (auto StructT = dyn_cast<StructType>(T))
+    return !getDefinedStructCppTypename(From, StructT).empty();
+  auto HasNested = dyn_cast<HasNestedTypes>(T);
+  if (!HasNested)
+    return true;
+  llvm::SmallVector<mlir::Type, 4> Nested;
+  HasNested.getNestedTypes(From->getParentOfType<mlir::ModuleOp>(), Nested);
+  return llvm::all_of(Nested, [&](mlir::Type SubT) {
+    return isDefinedInCpp(From, SubT);
+  });
+}
+
 std::string getMappedCppTypename(mlir::Value V) {
-  // FIXME We need to check for nested incomplete types, but
-  //       a general walk is not the solution.
   mlir::Type T = V.getType();
   if (auto ST = dyn_cast<StoreType>(T))
     T = ST.getAlts().size() == 1 ? ST.getAlts().front().getValue()
                                  : mlir::Type();
-  if (!T)
+  if (!T || !isDefinedInCpp(V.getParentRegion()->getParentOp(), T))
     return {};
-  if (schir_common::isPlaceholder(T))
-    return {};
-  // Require a struct to have a C++ definition.
-  if (auto StructT = dyn_cast<StructType>(T))
-    return getDefinedStructCppTypename(V.getParentRegion()->getParentOp(),
-                                       StructT);
   llvm::SmallString<64> Typename;
   if (!schir::MappableToCpp::lookup(T, Typename))
     return {};

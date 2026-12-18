@@ -275,6 +275,7 @@ def Nbdl_Tuple : TypeDef<Nbdl_Dialect, "Tuple",
   }];
   let parameters = (ins ArrayRefParameter<"::mlir::Type">:$types);
   let assemblyFormat = "`<` $types `>`";
+  let genVerifyDecl = 1;
 }
 
 def Nbdl_RawVariant : TypeDef<Nbdl_Dialect, "RawVariant",
