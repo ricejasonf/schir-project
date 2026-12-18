@@ -171,6 +171,9 @@ void populateLoopPatterns(mlir::RewritePatternSet& PS);
 // Simplify every loop (inner loops first) and check the remaining
 // loops after the inference passes.
 llvm::LogicalResult finalizeLoops(mlir::Operation* Root);
+
+// Add the patterns that inline visits and extracts to PS.
+void populateInlinePatterns(mlir::RewritePatternSet& PS, SchirClangMutex* SCM);
 } // namespace nbdl_spec::flatten
 
 #endif
