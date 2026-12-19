@@ -1239,13 +1239,9 @@ bool Context::TryLoadPrebuiltModule(llvm::StringRef MangledName,
   if (llvm::sys::fs::status(Filename, Status))
     return false;
 
-  // Fall back to the source file when the prebuilt file is unreadable.
   mlir::ModuleOp TopOp = cast<mlir::ModuleOp>(this->ModuleOp);
-  mlir::MLIRContext* MCtx = TopOp->getContext();
-  mlir::ScopedDiagnosticHandler IgnoreDiags(MCtx, [](mlir::Diagnostic&) {
-    return mlir::success();
-  });
-  mlir::OwningOpRef<mlir::ModuleOp> File = readModuleFile(MCtx, Filename);
+  mlir::OwningOpRef<mlir::ModuleOp> File
+    = readModuleFile(TopOp->getContext(), Filename);
   if (!File)
     return false;
   auto Lib = dyn_cast_or_null<mlir::ModuleOp>(File->lookupSymbol(MangledName));
@@ -1272,7 +1268,8 @@ bool Context::WritePrebuiltModule(llvm::StringRef MangledName,
   // Record the sources of the library and of the libraries it loads.
   mlir::Builder Builder(Lib.getContext());
   llvm::SetVector<mlir::Attribute> Sources;
-  Sources.insert(Builder.getStringAttr(SourcePath));
+  if (!SourcePath.empty())
+    Sources.insert(Builder.getStringAttr(SourcePath));
   for (LoadModuleOp Load : Lib.getOps<LoadModuleOp>()) {
     auto Dep = dyn_cast_or_null<mlir::ModuleOp>(
         TopOp.lookupSymbol(Load.getName()));

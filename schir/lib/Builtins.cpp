@@ -20,6 +20,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/DynamicLibrary.h"
+#include "llvm/Support/Path.h"
 #include "cassert"
 #include "memory"
 
@@ -106,6 +107,8 @@ schir::ExternFunction error_object_irritants;
 schir::ExternFunction format_string;
 schir::ExternFunction dynamic_wind;
 schir::ExternFunction load_module;
+schir::ExternFunction save_prebuilt_module;
+schir::ExternFunction load_prebuilt_module;
 schir::ExternFunction source_loc;
 schir::ExternFunction source_loc_valid;
 schir::ExternFunction dump_source_loc;
@@ -1283,6 +1286,56 @@ void load_module(Context& C, ValueRefs Args) {
   C.LoadModule(MangledName);
 }
 
+// Get the mangled name of a module or raise an error and return an empty
+// string if it is not a plain filename.
+static llvm::StringRef getPrebuiltModuleName(Context& C, Value Arg) {
+  llvm::StringRef Name = Arg.getStringRef();
+  if (Name.empty() || llvm::any_of(Name, [](char Ch) {
+        return Ch == '\0' || llvm::sys::path::is_separator(Ch);
+      })) {
+    C.RaiseError("invalid mangled name for module: {}", Arg);
+    return {};
+  }
+  return Name;
+}
+
+// Add a detached module to the top module and write its prebuilt file.
+// (save-prebuilt-module MangledName Module)
+void save_prebuilt_module(Context& C, ValueRefs Args) {
+  if (Args.size() != 2)
+    return C.RaiseError("invalid arity");
+  llvm::StringRef Name = getPrebuiltModuleName(C, Args[0]);
+  if (Name.empty())
+    return;
+  auto M = dyn_cast_or_null<mlir::ModuleOp>(
+      dyn_cast<mlir::Operation>(Args[1]));
+  if (!M || M->getBlock())
+    return C.RaiseError("expecting detached module: {}", Args[1]);
+  auto TopOp = cast<mlir::ModuleOp>(C.getModuleOp());
+  if (TopOp.lookupSymbol(Name))
+    return C.RaiseError("module is already defined: {}", Args[0]);
+  M.setSymName(Name);
+  TopOp.push_back(M);
+  if (!C.WritePrebuiltModule(Name, /*SourcePath=*/""))
+    C.Cont();
+}
+
+// Return a module from the top module or its prebuilt file.
+// Return #f if there is no usable file.
+// (load-prebuilt-module MangledName)
+void load_prebuilt_module(Context& C, ValueRefs Args) {
+  if (Args.size() != 1)
+    return C.RaiseError("invalid arity");
+  llvm::StringRef Name = getPrebuiltModuleName(C, Args[0]);
+  if (Name.empty())
+    return;
+  auto TopOp = cast<mlir::ModuleOp>(C.getModuleOp());
+  mlir::Operation* Op = TopOp.lookupSymbol(Name);
+  if (!Op && C.TryLoadPrebuiltModule(Name, /*SourcePath=*/""))
+    Op = TopOp.lookupSymbol(Name);
+  C.Cont(Op ? Value(Op) : Value(Bool(false)));
+}
+
 void eval(Context& C, ValueRefs Args) {
   if (Args.size() < 1)
     return C.RaiseError("invalid arity");
@@ -1616,6 +1669,8 @@ void SCHIR_BASE_INIT(schir::Context& Context) {
   SCHIR_BASE_VAR(eval)    = schir::builtins::eval;
   SCHIR_BASE_VAR(op_eval) = schir::builtins::op_eval;
   SCHIR_BASE_VAR(compile) = schir::builtins::compile;
+  SCHIR_BASE_VAR(save_prebuilt_module) = schir::builtins::save_prebuilt_module;
+  SCHIR_BASE_VAR(load_prebuilt_module) = schir::builtins::load_prebuilt_module;
 
   SCHIR_BASE_VAR(is_boolean) = schir::builtins::is_boolean;
   SCHIR_BASE_VAR(is_bytevector) = schir::builtins::is_bytevector;
@@ -1738,6 +1793,8 @@ void SCHIR_BASE_LOAD_MODULE(schir::Context& Context) {
     {"prebuild-module-path", SCHIR_BASE_VAR(prebuild_module_path).get(Context)},
     {"prebuild-module-writable?",
       SCHIR_BASE_VAR(prebuild_module_writable).get(Context)},
+    {"save-prebuilt-module", SCHIR_BASE_VAR(save_prebuilt_module)},
+    {"load-prebuilt-module", SCHIR_BASE_VAR(load_prebuilt_module)},
 
     // Type predicates
     {"boolean?", SCHIR_BASE_VAR(is_boolean)},

@@ -261,8 +261,11 @@ public:
   void PushModuleCleanup(llvm::StringRef MangledName, Value Fn);
   void IncludeModuleFile(schir::SourceLocation Loc, schir::String* Filename,
                          schir::Symbol* ModuleMangledName);
+  // Add a module to the top module from its prebuilt file.
+  // Return false if there is no usable file.
   bool TryLoadPrebuiltModule(llvm::StringRef MangledName,
                              llvm::StringRef SourcePath);
+  // Write the prebuilt file of a module in the top module.
   // Return true on error.
   bool WritePrebuiltModule(llvm::StringRef MangledName,
                            llvm::StringRef SourcePath);
