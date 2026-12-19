@@ -232,6 +232,9 @@ public:
     CurrentEnv = E;
   }
 
+  // Get the current top level Environment or DefaultEnv if there is none.
+  Environment* GetInteractionEnvironment();
+
   // Provide a hashable value for checking for duplicate identifiers.
   std::pair<uintptr_t, uintptr_t> GetIdentifierUniqueId(Value V);
 

@@ -1966,3 +1966,8 @@ Environment* Context::GetRootEnvironment(Value Env) {
     Env = EF->getParent();
   return dyn_cast<Environment>(Env);
 }
+
+Environment* Context::GetInteractionEnvironment() {
+  Environment* Env = GetRootEnvironment();
+  return Env ? Env : DefaultEnv.get();
+}

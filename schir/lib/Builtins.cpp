@@ -1306,17 +1306,19 @@ void compile(Context& C, ValueRefs Args) {
   // EnvPtr - Manage ownership of the Environment
   //          if we have to create it on the fly.
   std::unique_ptr<Environment> EnvPtr = nullptr;
-  Environment* Env = nullptr;;
+  Environment* Env = nullptr;
 
-  if (auto* E = dyn_cast<Environment>(EnvSpec)) {
+  if (isa<Undefined>(EnvSpec)) {
+    Env = C.GetInteractionEnvironment();
+  } else if (auto* E = dyn_cast<Environment>(EnvSpec)) {
     Env = E;
   } else if (isa<ImportSet>(EnvSpec)) {
-    auto EnvPtr = std::make_unique<Environment>(C);
+    EnvPtr = std::make_unique<Environment>(C);
     Env = EnvPtr.get();
-  } else {
-    C.OpGen->SetError("invalid environment specifier", EnvSpec);
-    return;
   }
+
+  if (!Env)
+    return C.RaiseError("invalid environment specifier", EnvSpec);
 
   // Clear any errors in the compiler too keep the dream alive.
   if (schir::OpGen* OpGen = Env->getOpGen())
