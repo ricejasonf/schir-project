@@ -1316,16 +1316,29 @@ bool Context::LoadModuleFile(llvm::StringRef Filename) {
   return false;
 }
 
+// Make a path absolute and remove its dots.
+static std::string normalizePath(llvm::StringRef Path) {
+  llvm::SmallString<128> Result(Path);
+  llvm::sys::fs::make_absolute(Result);
+  llvm::sys::path::remove_dots(Result, /*remove_dot_dot=*/true);
+  return std::string(Result);
+}
+
 std::string Context::FindIncludeFile(llvm::StringRef Filename) {
+  if (LookupIncludeFileFn) {
+    std::string Path = LookupIncludeFileFn(Filename);
+    return Path.empty() ? Path : normalizePath(Path);
+  }
+
   schir::Value IncludePaths = SCHIR_BASE_VAR(include_paths).get(*this);
   for (schir::Value Path : IncludePaths) {
     llvm::SmallString<128> FullPath(Path.getStringRef());
     if (FullPath.empty())
       continue;
     llvm::sys::path::append(FullPath, Filename);
-    llvm::sys::path::remove_dots(FullPath, /*remove_dot_dot=*/true);
-    if (llvm::sys::fs::exists(FullPath))
-      return std::string(FullPath);
+    std::string Result = normalizePath(FullPath);
+    if (llvm::sys::fs::exists(Result))
+      return Result;
   }
   return std::string();
 }

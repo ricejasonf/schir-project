@@ -7,7 +7,11 @@
 #include <schir/Value.h>
 #include <clang/AST/Expr.h>
 #include <clang/Basic/Diagnostic.h>
+#include <clang/Basic/FileManager.h>
 #include <clang/Basic/SourceManager.h>
+#include <clang/Frontend/CompilerInstance.h>
+#include <clang/Frontend/FrontendAction.h>
+#include <clang/Frontend/FrontendPluginRegistry.h>
 #include <clang/Lex/Pragma.h>
 #include <clang/Lex/Preprocessor.h>
 #include <clang/Parse/Parser.h>
@@ -89,6 +93,37 @@ void LoadModule(schir::Context& Context) {
 }
 
 static std::unique_ptr<schir::SchirClangImpl> ImplInstance;
+
+// Store the directory given by the prebuilt-module-path plugin argument.
+static std::string PrebuiltModulePath;
+
+// Parse the arguments given with -fplugin-arg-SchirClang-<arg>.
+class SchirClangArgsAction : public clang::PluginASTAction {
+  // Return false to add no AST consumer.
+  bool ParseArgs(clang::CompilerInstance const& CI,
+                 std::vector<std::string> const& Args) override {
+    for (llvm::StringRef Arg : Args) {
+      llvm::StringRef Path = Arg;
+      if (Path.consume_front("prebuilt-module-path=") && !Path.empty()) {
+        PrebuiltModulePath = Path.str();
+        continue;
+      }
+      clang::DiagnosticsEngine& Diags = CI.getDiagnostics();
+      unsigned DiagId = Diags.getCustomDiagID(
+          clang::DiagnosticsEngine::Error,
+          "invalid argument for plugin SchirClang: '%0'");
+      Diags.Report(DiagId) << Arg;
+    }
+    return false;
+  }
+
+  std::unique_ptr<clang::ASTConsumer>
+  CreateASTConsumer(clang::CompilerInstance&, llvm::StringRef) override {
+    return nullptr;
+  }
+
+  ActionType getActionType() override { return AddBeforeMainAction; }
+};
 
 class SchirSchemePragmaHandler : public clang::ParserPragmaHandler {
 
@@ -334,19 +369,25 @@ public:
       C.Cont(schir::Value(C.CreateString(Prefix)));
     };
 
+    // Find a file with Clang's header search.
+    auto LookupFile = [&P](clang::SourceLocation Loc,
+                           llvm::StringRef Filename) {
+      return P.getPreprocessor().LookupFile(
+          Loc, Filename, false, nullptr, nullptr, nullptr, nullptr, nullptr,
+          nullptr, nullptr, nullptr);
+    };
+
     // This is a special system specific function so we can
     // use Clang's file search and source locations.
-    auto ParseSourceFileFn = [&P, &HS](schir::Context& C,
+    auto ParseSourceFileFn = [&P, &HS, LookupFile](schir::Context& C,
                                     schir::SourceLocation Loc,
                                     schir::String* RequestedFilename) {
       clang::Preprocessor& PP = P.getPreprocessor();
       schir::FullSourceLocation
         FullLoc = HS.getFullSourceLocation(Loc);
       clang::SourceLocation ClangLoc = getSourceLocation(FullLoc);
-      clang::OptionalFileEntryRef File = PP.LookupFile(
-          ClangLoc, RequestedFilename->getView(),
-          false, nullptr, nullptr, nullptr, nullptr, nullptr,
-          nullptr, nullptr, nullptr);
+      clang::OptionalFileEntryRef File
+        = LookupFile(ClangLoc, RequestedFilename->getView());
       if (!File) {
         schir::String* ErrMsg = C.CreateString("error opening file: ",
                                             RequestedFilename->getStringRef());
@@ -375,6 +416,22 @@ public:
 
     schir::Context& Context = SchirScheme.getContext();
     schir::builtins::InitParseSourceFile(Context, ParseSourceFileFn);
+    Context.LookupIncludeFileFn = [&P, &HS, LookupFile](
+                                      llvm::StringRef Filename) {
+      clang::SourceLocation Loc = getSourceLocation(
+          HS.getFullSourceLocation(HS.getContext().getLoc()));
+      clang::OptionalFileEntryRef File = LookupFile(Loc, Filename);
+      if (!File)
+        return std::string();
+      llvm::SmallString<128> Path(File->getName());
+      P.getPreprocessor().getFileManager().makeAbsolutePath(Path);
+      return std::string(Path);
+    };
+    if (!PrebuiltModulePath.empty()) {
+      llvm::SmallString<128> Path(PrebuiltModulePath);
+      P.getPreprocessor().getFileManager().makeAbsolutePath(Path);
+      SchirScheme.SetPrebuildModulePath(Path, /*IsWritable=*/true);
+    }
     ::current_schir_clang.set(Context,
         Context.CreateAny<schir::SchirClangImpl*>(InstPtr));
     ::diag_error.set(Context, Context.CreateLambda(diag_error));
@@ -500,6 +557,9 @@ public:
 
 static clang::PragmaHandlerRegistry::Add<SchirSchemePragmaHandler>
 PragmaHandler("schir_scheme", "embed compile-time scheme");
+
+static clang::FrontendPluginRegistry::Add<SchirClangArgsAction>
+ArgsAction("SchirClang", "parse the arguments of the SchirClang plugin");
 
 // Give the PassPlugin stuff access to needed stuff.
 namespace schir_clang {

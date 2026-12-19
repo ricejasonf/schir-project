@@ -11,6 +11,7 @@ set(CMAKE_CXX_COMPILER ${SCHIR_LLVM_TOOLS_DIR}/clang++)
 
 add_compile_options(-fplugin=${SCHIR_CLANG_PLUGIN_FILE}
                     -fpass-plugin=${SCHIR_LLVM_PASS_PLUGIN_FILE}
+                    -fplugin-arg-SchirClang-prebuilt-module-path=${SCHIR_PREBUILD_MODULE_PATH}
                     -ftemplate-backtrace-limit=0
                     -Wall -Wextra)
 add_compile_definitions(-DBOOST_HANA_CONFIG_ENABLE_STRING_UDL

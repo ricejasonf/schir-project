@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -167,6 +168,9 @@ public:
   schir::SourceManager* SourceManager = nullptr;
   schir::OpGen* OpGen = nullptr;
   schir::OpEvalPtr OpEval;
+  // Override the file lookup of FindIncludeFile.
+  // Return an empty string if the file is not found.
+  std::function<std::string(llvm::StringRef Filename)> LookupIncludeFileFn;
 
 
   // Work around DidCallContinuation being set with compiler errors.
@@ -271,7 +275,8 @@ public:
                            llvm::StringRef SourcePath);
   // Load every module in a module file. Return true on error.
   bool LoadModuleFile(llvm::StringRef Filename);
-  // Find a file in include-paths or return an empty string.
+  // Find a file with LookupIncludeFileFn or else in include-paths.
+  // Return a normalized absolute path or an empty string.
   std::string FindIncludeFile(llvm::StringRef Filename);
 
 
