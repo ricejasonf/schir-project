@@ -97,8 +97,7 @@ OpGen::OpGen(schir::Context& C, schir::Symbol* ModulePrefix)
   mlir::Location Loc = Builder.getUnknownLoc();
   mlir::OpBuilder ImportsBuilder(C.MLIRContext.get());
   mlir::ModuleOp TopModule;
-  if (!C.OpGen) {
-    assert(!C.ModuleOp && "There should be only one top level module");
+  if (!C.ModuleOp) {
     C.MLIRContext->loadDialect<schir::SchirDialect, mlir::func::FuncDialect>();
     // Create the module that contains the main module and import modules
     TopModule = mlir::ModuleOp::create(Builder, Loc);

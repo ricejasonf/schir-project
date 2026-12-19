@@ -1145,6 +1145,13 @@ void Context::LoadExports(schir::Module* M, mlir::Operation* ModuleOp_) {
       });
     }
   }
+
+  // Load the imported libraries first.
+  for (LoadModuleOp Load : ModuleOp.getOps<LoadModuleOp>()) {
+    PushCont([](Context& C, ValueRefs) {
+      C.LoadModule(cast<Symbol>(C.getCapture(0)));
+    }, CaptureList{CreateSymbol(Load.getName())});
+  }
   Cont();
 }
 

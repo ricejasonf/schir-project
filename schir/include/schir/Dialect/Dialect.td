@@ -239,7 +239,7 @@ def Schir_IfOp : SchirOp<"if", []> {
   let builders  = [OpBuilder<(ins "::mlir::Value":$input)>];
 }
 
-def Schir_IfContOp : SchirOp<"if_cont", [ReturnLike, Terminator]> {
+def Schir_IfContOp : SchirOp<"if_cont", [Terminator]> {
   let summary = "if_cont";
   let description = [{
     IfContOp represents branching where one or more of the branches
@@ -261,8 +261,7 @@ def Schir_LambdaOp : SchirOp<"lambda"> {
   }];
 
   let arguments = (ins StrAttr:$name,
-                       Variadic<AnyTypeOf<[Schir_Type,
-                                           Schir_Binding]>>:$captures);
+                       Variadic<Schir_ValueOrBinding>:$captures);
   let results = (outs Schir_Procedure:$result);
 
   let builders = [
