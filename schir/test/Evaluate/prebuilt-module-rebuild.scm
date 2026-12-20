@@ -1,11 +1,11 @@
 ; RUN: rm -rf %t
 
 ;; Build the module when the file does not exist.
-; RUN: schir-scheme -I %schir_module_path --prebuild-module-path=%t %s \
+; RUN: schir-scheme -I %schir_module_path --prebuilt-module-path=%t %s \
 ; RUN:   | FileCheck --check-prefixes=BUILD,USE %s
 
 ;; Use the file.
-; RUN: schir-scheme -I %schir_module_path --prebuild-module-path=%t %s \
+; RUN: schir-scheme -I %schir_module_path --prebuilt-module-path=%t %s \
 ; RUN:   | FileCheck --check-prefix=USE --implicit-check-not=build %s
 
 ; BUILD: "build foo"

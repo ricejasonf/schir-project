@@ -978,8 +978,8 @@ namespace {
   }
 
   // Get the prebuilt module directory or an empty string when it is unset.
-  llvm::StringRef getPrebuildModulePath(schir::Context& C) {
-    auto* Path = dyn_cast<String>(SCHIR_BASE_VAR(prebuild_module_path).get(C));
+  llvm::StringRef getPrebuiltModulePath(schir::Context& C) {
+    auto* Path = dyn_cast<String>(SCHIR_BASE_VAR(prebuilt_module_path).get(C));
     return Path ? Path->getView() : llvm::StringRef();
   }
 
@@ -1297,12 +1297,12 @@ void Context::IncludeModuleFile(schir::SourceLocation Loc,
 
 bool Context::TryLoadPrebuiltModule(llvm::StringRef MangledName,
                                     llvm::StringRef SourcePath) {
-  llvm::StringRef PrebuildModulePath = getPrebuildModulePath(*this);
-  if (PrebuildModulePath.empty())
+  llvm::StringRef PrebuiltModulePath = getPrebuiltModulePath(*this);
+  if (PrebuiltModulePath.empty())
     return false;
   auto SandboxScope = llvm::sys::sandbox::scopedDisable();
   llvm::SmallString<128> Filename;
-  getPrebuiltModuleFilename(PrebuildModulePath, MangledName, Filename);
+  getPrebuiltModuleFilename(PrebuiltModulePath, MangledName, Filename);
   llvm::sys::fs::file_status Status;
   if (llvm::sys::fs::status(Filename, Status))
     return false;
@@ -1323,9 +1323,9 @@ bool Context::TryLoadPrebuiltModule(llvm::StringRef MangledName,
 
 bool Context::WritePrebuiltModule(llvm::StringRef MangledName,
                                   llvm::StringRef SourcePath) {
-  llvm::StringRef PrebuildModulePath = getPrebuildModulePath(*this);
-  if (PrebuildModulePath.empty() ||
-      !SCHIR_BASE_VAR(prebuild_module_writable).get(*this).isTrue())
+  llvm::StringRef PrebuiltModulePath = getPrebuiltModulePath(*this);
+  if (PrebuiltModulePath.empty() ||
+      !SCHIR_BASE_VAR(prebuilt_module_writable).get(*this).isTrue())
     return false;
   mlir::ModuleOp TopOp = cast<mlir::ModuleOp>(this->ModuleOp);
   auto Lib = dyn_cast_or_null<mlir::ModuleOp>(TopOp.lookupSymbol(MangledName));
@@ -1349,10 +1349,10 @@ bool Context::WritePrebuiltModule(llvm::StringRef MangledName,
   Lib->setAttr(SourcesAttrName, Builder.getArrayAttr(Sources.getArrayRef()));
 
   llvm::SmallString<128> Filename;
-  getPrebuiltModuleFilename(PrebuildModulePath, MangledName, Filename);
+  getPrebuiltModuleFilename(PrebuiltModulePath, MangledName, Filename);
   if (std::error_code EC
-        = llvm::sys::fs::create_directories(PrebuildModulePath)) {
-    RaiseError(CreateString(PrebuildModulePath, ": ", EC.message()), {});
+        = llvm::sys::fs::create_directories(PrebuiltModulePath)) {
+    RaiseError(CreateString(PrebuiltModulePath, ": ", EC.message()), {});
     return true;
   }
 

@@ -1,6 +1,6 @@
 ; RUN: rm -rf %t
 ; RUN: not schir-scheme -I %schir_module_path --mode=repl-check \
-; RUN:   --prebuild-module-path=%t %s 2>&1 | FileCheck %s
+; RUN:   --prebuilt-module-path=%t %s 2>&1 | FileCheck %s
 ; RUN: ls %t | FileCheck --check-prefix=FILES %s
 (import (schir base)
         (schir mlir)

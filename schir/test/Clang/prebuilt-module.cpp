@@ -28,7 +28,7 @@
 // RUN: echo '(import (schir base) (prebuilt lib)) (write (lib-list 1))' \
 // RUN:   > %t/use.scm
 // RUN: schir-scheme -I %t/src -I %schir_module_path \
-// RUN:   --prebuild-module-path=%t/bc %t/use.scm \
+// RUN:   --prebuilt-module-path=%t/bc %t/use.scm \
 // RUN:   | FileCheck --check-prefix=USE --implicit-check-not=source %s
 
 // Rebuild a library when its source changes.
@@ -41,7 +41,7 @@
 // Use the prebuilt modules written by schir-scheme.
 // RUN: rm -rf %t/bc
 // RUN: schir-scheme -I %t/src -I %schir_module_path \
-// RUN:   --prebuild-module-path=%t/bc %t/use.scm \
+// RUN:   --prebuilt-module-path=%t/bc %t/use.scm \
 // RUN:   | FileCheck --check-prefixes=DEP,LIB,USE %s
 // RUN: clang++ -I %t/src -I %schir_module_path -fsyntax-only \
 // RUN:   -fplugin=SchirClang.so \

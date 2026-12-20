@@ -1,10 +1,10 @@
 ; RUN: rm -rf %t && mkdir -p %t/src/exported
 ; RUN: cp %S/Inputs/exported/syntax.sld %t/src/exported/
 ; RUN: schir-scheme --module-path=%schir_module_path --module-path=%t/src \
-; RUN:   --prebuild-module-path=%t/bc %s | FileCheck %s
+; RUN:   --prebuilt-module-path=%t/bc %s | FileCheck %s
 ; RUN: rm %t/src/exported/syntax.sld
 ; RUN: schir-scheme --module-path=%schir_module_path --module-path=%t/src \
-; RUN:   --prebuild-module-path=%t/bc %s | FileCheck %s
+; RUN:   --prebuilt-module-path=%t/bc %s | FileCheck %s
 
 ;; Run once from source and once from the prebuilt module alone.
 (import (only (schir base) define lambda quote write newline

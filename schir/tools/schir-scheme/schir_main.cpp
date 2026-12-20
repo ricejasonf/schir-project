@@ -60,13 +60,13 @@ static cl::list<std::string> InputIncludePaths(
 static cl::alias InputModulePathAlias(
   "I", cl::desc("Alias for -module-path"), cl::aliasopt(InputIncludePaths));
 
-static cl::opt<std::string> InputPrebuildModulePath(
-  "prebuild-module-path",
+static cl::opt<std::string> InputPrebuiltModulePath(
+  "prebuilt-module-path",
   cl::desc("Specify the directory of prebuilt module files."),
   cl::init(""));
 
-static cl::opt<bool> InputNoPrebuildModule(
-  "no-prebuild-module",
+static cl::opt<bool> InputNoSavePrebuiltModule(
+  "no-save-prebuilt-module",
   cl::desc("Do not write prebuilt module files."));
 
 static cl::list<std::string> InputLoadModules(
@@ -174,13 +174,13 @@ void SetIncludePaths(schir::SchirScheme& SchirScheme) {
   SchirScheme.SetIncludePaths(PathList);
 }
 
-void SetPrebuildModulePath(schir::SchirScheme& SchirScheme) {
+void SetPrebuiltModulePath(schir::SchirScheme& SchirScheme) {
   llvm::SmallString<128> AbsPath;
-  if (!InputPrebuildModulePath.empty()) {
-    AbsPath = InputPrebuildModulePath;
+  if (!InputPrebuiltModulePath.empty()) {
+    AbsPath = InputPrebuiltModulePath;
     llvm::sys::fs::make_absolute(AbsPath);
   }
-  SchirScheme.SetPrebuildModulePath(AbsPath, !InputNoPrebuildModule);
+  SchirScheme.SetPrebuiltModulePath(AbsPath, !InputNoSavePrebuiltModule);
 }
 
 int main(int argc, char const** argv) {
@@ -197,7 +197,7 @@ int main(int argc, char const** argv) {
   cl::ParseCommandLineOptions(argc, argv);
 
   SetIncludePaths(SchirScheme);
-  SetPrebuildModulePath(SchirScheme);
+  SetPrebuiltModulePath(SchirScheme);
   for (std::string const& Filename : InputLoadModules) {
     // Report errors through the MLIR diagnostics.
     if (SchirScheme.getContext().LoadModuleFile(Filename))

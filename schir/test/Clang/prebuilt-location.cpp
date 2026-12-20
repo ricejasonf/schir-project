@@ -17,7 +17,7 @@
 // RUN: echo '(import (schir base) (prebuilt fail)) (fail-in-function 5)' \
 // RUN:   > %t/use.scm
 // RUN: not schir-scheme -I %t/src -I %schir_module_path \
-// RUN:   --prebuild-module-path=%t/bc %t/use.scm 2>&1 \
+// RUN:   --prebuilt-module-path=%t/bc %t/use.scm 2>&1 \
 // RUN:   | FileCheck --check-prefix=SCHEME --implicit-check-not='from source' %s
 
 // LOC: fail.sld:33:10: error: (schir_scheme) failed in function

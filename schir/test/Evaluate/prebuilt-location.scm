@@ -3,12 +3,12 @@
 
 ;; Report locations in a library that is built from source.
 ; RUN: not schir-scheme --mode=repl-check -I %schir_module_path -I %t/src \
-; RUN:   --prebuild-module-path=%t/bc %s 2>&1 \
+; RUN:   --prebuilt-module-path=%t/bc %s 2>&1 \
 ; RUN:   | FileCheck --check-prefixes=SOURCE,LOC %s
 
 ;; Report the same locations when the prebuilt files are used.
 ; RUN: not schir-scheme --mode=repl-check -I %schir_module_path -I %t/src \
-; RUN:   --prebuild-module-path=%t/bc %s 2>&1 \
+; RUN:   --prebuilt-module-path=%t/bc %s 2>&1 \
 ; RUN:   | FileCheck --check-prefix=LOC --implicit-check-not='from source' %s
 
 ;; Write file locations to the prebuilt files.
@@ -19,14 +19,14 @@
 ; RUN: echo "(" > %t/src/prebuilt/fail.sld
 ; RUN: touch -d 2000-01-01 %t/src/prebuilt/fail.sld
 ; RUN: not schir-scheme --mode=repl-check -I %schir_module_path -I %t/src \
-; RUN:   --prebuild-module-path=%t/bc %s 2>&1 \
+; RUN:   --prebuilt-module-path=%t/bc %s 2>&1 \
 ; RUN:   | FileCheck --check-prefix=NONE \
 ; RUN:     --implicit-check-not='from source' --implicit-check-not=fail.sld %s
 
 ;; Report no location in a missing file.
 ; RUN: rm %t/src/prebuilt/fail.sld
 ; RUN: not schir-scheme --mode=repl-check -I %schir_module_path -I %t/src \
-; RUN:   --prebuild-module-path=%t/bc %s 2>&1 \
+; RUN:   --prebuilt-module-path=%t/bc %s 2>&1 \
 ; RUN:   | FileCheck --check-prefix=NONE \
 ; RUN:     --implicit-check-not='from source' --implicit-check-not=fail.sld %s
 

@@ -448,7 +448,7 @@ public:
     if (!PrebuiltModulePath.empty()) {
       llvm::SmallString<128> Path(PrebuiltModulePath);
       P.getPreprocessor().getFileManager().makeAbsolutePath(Path);
-      SchirScheme.SetPrebuildModulePath(Path, /*IsWritable=*/true);
+      SchirScheme.SetPrebuiltModulePath(Path, /*IsWritable=*/true);
     }
     ::current_schir_clang.set(Context,
         Context.CreateAny<schir::SchirClangImpl*>(InstPtr));
