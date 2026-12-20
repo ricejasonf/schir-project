@@ -29,7 +29,8 @@ SourceManager::getNextStartLoc() {
   SourceFile LastFile = Entries.back();
   SourceLocation Start = LastFile.StartLoc;
   unsigned Len = LastFile.Buffer.size();
-  return SourceLocation(Start.Loc + Len);
+  // Leave room for the end-of-file location.
+  return SourceLocation(Start.Loc + Len + 1);
 }
 
 // The lifetime of Buffer must exist for the lifetime

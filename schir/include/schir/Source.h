@@ -83,11 +83,12 @@ struct SourceFile {
 
   bool isValid() const { return StartLoc.isValid() || isExternal(); }
 
+  // Include the end-of-file location.
   bool hasLoc(SourceLocation Loc) const {
     unsigned L = Loc.getEncoding();
     unsigned Start = StartLoc.getEncoding();
     unsigned End = Start + Buffer.size();
-    return L >= Start && L < End;
+    return L >= Start && L <= End;
   }
 
   SourceLocation getStartLocation() const {

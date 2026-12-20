@@ -136,9 +136,7 @@ SourceFileStorage::Open(schir::SourceManager& SM,
   // Ensure the name is stable in memory.
   NodeTy& Node = Storage.emplace_back(std::move(*File));
   schir::SourceFile SF = SM.createEntry(Node->getBuffer(), FilePath);
-  // Do not cache an empty file.
-  if (!SF.Buffer.empty())
-    LookupCache[FilePath] = SF.StartLoc;
+  LookupCache[FilePath] = SF.StartLoc;
   return SF;
 }
 
