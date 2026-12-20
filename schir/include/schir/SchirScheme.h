@@ -72,6 +72,10 @@ class SchirScheme {
                                    char const* BufferStart,
                                    char const* BufferEnd,
                                    char const* BufferPos);
+  // Get or create the file of some externally managed source.
+  schir::SourceFile getExternalFile(uintptr_t ExternalRawLoc,
+                                    llvm::StringRef Name,
+                                    llvm::StringRef Buffer);
 
   template <typename Fn>
   void RegisterErrorHandler(Fn&& F) {

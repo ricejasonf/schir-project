@@ -406,9 +406,11 @@ public:
       if (!Buffer)
         return C.RaiseError("error opening file buffer",
                             schir::Value(RequestedFilename));
+      llvm::SmallString<128> Path(File->getName());
+      PP.getFileManager().makeAbsolutePath(Path);
       // Is it over yet?
       HS.ParseSourceFile(StartLoc.getRawEncoding(),
-                         File->getName(),
+                         Path,
                          Buffer->getBufferStart(),
                          Buffer->getBufferEnd(),
                          Buffer->getBufferStart());
@@ -426,6 +428,22 @@ public:
       llvm::SmallString<128> Path(File->getName());
       P.getPreprocessor().getFileManager().makeAbsolutePath(Path);
       return std::string(Path);
+    };
+    Context.OpenSourceFileFn = [&P, &HS](llvm::StringRef Path) {
+      clang::SourceManager& SM = P.getPreprocessor().getSourceManager();
+      clang::OptionalFileEntryRef File
+        = SM.getFileManager().getOptionalFileRef(Path);
+      if (!File)
+        return schir::SourceFile();
+      clang::FileID FileId
+        = SM.getOrCreateFileID(*File, clang::SrcMgr::C_User);
+      std::optional<llvm::MemoryBufferRef> Buffer
+        = SM.getBufferOrNone(FileId);
+      if (!Buffer)
+        return schir::SourceFile();
+      return HS.getExternalFile(
+          SM.getLocForStartOfFile(FileId).getRawEncoding(), Path,
+          Buffer->getBuffer());
     };
     if (!PrebuiltModulePath.empty()) {
       llvm::SmallString<128> Path(PrebuiltModulePath);

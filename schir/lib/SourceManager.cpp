@@ -12,8 +12,11 @@
 
 #include "schir/Source.h"
 #include "schir/SourceManager.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include <cassert>
+#include <iterator>
+#include <utility>
 
 namespace schir {
 SourceManager::SourceManager() = default;
@@ -80,16 +83,34 @@ SourceManager::getOrCreateExternal(uintptr_t RawEncoding,
   return (*itr).second;
 }
 
-SourceLineStart
-SourceManager::getClosestLineStart(SourceFile File,
-                                   SourceLocation Loc) const {
-  // Just get the beginning to the File at line 0.
-  // NOTE: We could possibly "optimize" this by
-  //       storing a few SourceLineStarts in a
-  //       vector and using std::upper_bound.
-  //       (like every 50 lines)
-  //       Right now we don't expect large files.
-  return SourceLineStart{File.StartLoc, /*Line=*/1};
+// SourceLineTable
+
+SourceLineTable::SourceLineTable(SourceFile File)
+  : File(File)
+{
+  for (auto [I, Ch] : llvm::enumerate(File.Buffer))
+    if (Ch == '\n')
+      LineStarts.push_back(I + 1);
+}
+
+std::pair<unsigned, unsigned>
+SourceLineTable::getLineAndColumn(SourceLocation Loc) const {
+  unsigned Offset = Loc.getEncoding() - File.StartLoc.getEncoding();
+  auto Next = llvm::upper_bound(LineStarts, Offset);
+  unsigned Line = Next - LineStarts.begin();
+  return {Line, Offset - *std::prev(Next) + 1};
+}
+
+SourceLocation
+SourceLineTable::getLocation(unsigned Line, unsigned Column) const {
+  if (Line == 0 || Line > LineStarts.size() || Column == 0)
+    return {};
+  size_t Offset = size_t(LineStarts[Line - 1]) + Column - 1;
+  size_t LineEnd = Line < LineStarts.size() ? LineStarts[Line]
+                                            : File.Buffer.size();
+  if (Offset >= LineEnd)
+    return {};
+  return File.StartLoc.getLocWithOffset(Offset);
 }
 
 // FullSourceLocation
@@ -97,57 +118,14 @@ SourceManager::getClosestLineStart(SourceFile File,
 SourceLineContext
 FullSourceLocation::getLineContext() const {
   assert(isValid() && "expecting valid source location");
-  char const* const FileStartPos = File.Buffer.begin();
-  char const* const FileEndPos = File.Buffer.end();
-  // We could store SourceLineStarts to help with speeding
-  // up searching instead of scanning the entire file every
-  // time we need line numbers.
-  SourceLineStart Closest = Manager->getClosestLineStart(File, Loc);
-  // Now scan lines until we get to the desired location.
-  char const* const TargetPos = Manager->getBufferPos(File, Loc);
-  char const* CurPos = Manager->getBufferPos(File, Closest.Loc);
-  unsigned CurrentLineNumber = Closest.LineNumber;
-  char const* LineStartPos = CurPos;
-  if (CurPos <= TargetPos) {
-    // Traverse forward saving the last noted LineStart.
-    while (TargetPos != CurPos) {
-      if (CurPos == FileEndPos) break;
-      // If we see a newline character
-      if (*CurPos == '\n') {
-        ++CurrentLineNumber;
-        LineStartPos = CurPos + 1;
-      }
-      ++CurPos;
-    }
-  } else {
-    // Traverse backward going to one LineStart beyond the TargetPos.
-    while (TargetPos != CurPos) {
-      if (CurPos == FileStartPos) break;
-      // If we see a newline character
-      if (*CurPos == '\n') {
-        --CurrentLineNumber;
-      }
-      --CurPos;
-    }
-    while (*CurPos != '\n') {
-      if (CurPos == FileStartPos) break;
-      --CurPos;
-    }
-    LineStartPos = (CurPos == FileStartPos) ? FileStartPos : CurPos + 1;
-  }
-  // Traverse forwarrd to get LineEndPos.
-  char const* LineEndPos = LineStartPos;
-  while (*LineEndPos != '\n' &&
-         *LineEndPos != '\r' &&
-         LineEndPos != FileEndPos) {
-    ++LineEndPos;
-  }
-  unsigned LineLen = LineEndPos - LineStartPos;
-
-  return SourceLineContext{File.Name,
-                           llvm::StringRef(LineStartPos, LineLen),
-                           static_cast<unsigned>(TargetPos - LineStartPos),
-                           CurrentLineNumber};
+  // NOTE: Consider caching each SourceLineTable in SourceManager.
+  //       Right now we don't expect large files.
+  auto [Line, OneBasedColumn] = SourceLineTable(File).getLineAndColumn(Loc);
+  unsigned Column = OneBasedColumn - 1;
+  unsigned LineStart = Loc.getEncoding() - File.StartLoc.getEncoding() - Column;
+  llvm::StringRef LineRange = File.Buffer.drop_front(LineStart)
+    .take_until([](char Ch) { return Ch == '\n' || Ch == '\r'; });
+  return SourceLineContext{File.Name, LineRange, Column, Line};
 }
 
 }

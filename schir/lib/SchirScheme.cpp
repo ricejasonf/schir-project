@@ -76,12 +76,17 @@ schir::Lexer SchirScheme::createEmbeddedLexer(uintptr_t ExternalRawLoc,
                                               char const* BufferStart,
                                               char const* BufferEnd,
                                               char const* BufferPos) {
-  schir::SourceManager& SM = getSourceManager();
   size_t BufferLen = BufferEnd - BufferStart;
   llvm::StringRef FileBuffer(BufferStart, BufferLen);
-  schir::SourceFile File = SM.getOrCreateExternal(ExternalRawLoc, FileBuffer,
-                                                  Name);
+  schir::SourceFile File = getExternalFile(ExternalRawLoc, Name, FileBuffer);
+  assert(File.Buffer.data() == BufferStart && "expecting the same buffer");
   return Lexer(File, BufferPos);
+}
+
+schir::SourceFile SchirScheme::getExternalFile(uintptr_t ExternalRawLoc,
+                                               llvm::StringRef Name,
+                                               llvm::StringRef Buffer) {
+  return getSourceManager().getOrCreateExternal(ExternalRawLoc, Buffer, Name);
 }
 
 void SchirScheme::RegisterErrorHandler(Lambda* Fn) {

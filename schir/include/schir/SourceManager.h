@@ -22,20 +22,22 @@
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace schir {
-struct SourceLineStart {
-  SourceLocation Loc = {};
-  unsigned LineNumber = 1;
+// Convert between source locations and one-based lines and columns.
+class SourceLineTable {
+  SourceFile File;
+  std::vector<unsigned> LineStarts = {0};
 
-  // Compare by SourceLocation for searching
-  // line numbers when printing diagnostics.
-  // This only makes sense in the context of
-  // a single SourceFile.
-  bool operator<(SourceLineStart Other) {
-    return Loc.getEncoding() < Other.Loc.getEncoding();
-  }
+public:
+  explicit SourceLineTable(SourceFile File);
+
+  std::pair<unsigned, unsigned> getLineAndColumn(SourceLocation Loc) const;
+
+  // Return an invalid location if the position is not in the file.
+  SourceLocation getLocation(unsigned Line, unsigned Column) const;
 };
 
 class SourceManager {
@@ -67,13 +69,6 @@ public:
   SourceFile createEntry(llvm::StringRef Buffer,
                          llvm::StringRef Name) {
     return createEntry(Buffer, Name, 0);
-  }
-
-  SourceLineStart getClosestLineStart(SourceFile File,
-                                      SourceLocation Loc) const;
-  char const* getBufferPos(SourceFile const& File,
-                           SourceLocation Loc) const {
-    return File.Buffer.data() + Loc.Loc - File.StartLoc.Loc;
   }
 };
 

@@ -34,6 +34,12 @@ void SchirScheme::InitSourceFileStorage() {
                                           schir::String* Filename) {
     this->ParseSourceFile(Loc, Filename->getView());
   });
+  getContext().OpenSourceFileFn = [this](llvm::StringRef Path) {
+    std::string ErrorMessage;
+    llvm::ErrorOr<schir::SourceFile> File = SourceFileStoragePtr->Open(
+        getSourceManager(), schir::SourceLocation(), Path, ErrorMessage);
+    return File ? *File : schir::SourceFile();
+  };
 }
 
 void SchirScheme::ProcessTopLevelCommands(llvm::StringRef Filename,
@@ -129,7 +135,11 @@ SourceFileStorage::Open(schir::SourceManager& SM,
 
   // Ensure the name is stable in memory.
   NodeTy& Node = Storage.emplace_back(std::move(*File));
-  return SM.createEntry(Node->getBuffer(), FilePath);
+  schir::SourceFile SF = SM.createEntry(Node->getBuffer(), FilePath);
+  // Do not cache an empty file.
+  if (!SF.Buffer.empty())
+    LookupCache[FilePath] = SF.StartLoc;
+  return SF;
 }
 
 }

@@ -171,6 +171,9 @@ public:
   // Override the file lookup of FindIncludeFile.
   // Return an empty string if the file is not found.
   std::function<std::string(llvm::StringRef Filename)> LookupIncludeFileFn;
+  // Open a source file by its absolute path.
+  // Return an invalid file if it cannot be opened.
+  std::function<SourceFile(llvm::StringRef Path)> OpenSourceFileFn;
 
 
   // Work around DidCallContinuation being set with compiler errors.

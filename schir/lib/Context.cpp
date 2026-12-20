@@ -24,6 +24,7 @@
 #include "schir/ValueVisitor.h"
 #include "mlir/Bytecode/BytecodeReader.h"
 #include "mlir/Bytecode/BytecodeWriter.h"
+#include "mlir/IR/AttrTypeSubElements.h"
 #include "mlir/IR/DialectRegistry.h"
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/Verifier.h" // TODO move to OpGen
@@ -31,6 +32,7 @@
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -52,6 +54,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 
 #if __has_include(<dlfcn.h>)
@@ -1022,6 +1025,69 @@ namespace {
     return true;
   }
 
+  // Make a path absolute and remove its dots.
+  std::string normalizePath(llvm::StringRef Path) {
+    llvm::SmallString<128> Result(Path);
+    llvm::sys::fs::make_absolute(Result);
+    llvm::sys::path::remove_dots(Result, /*remove_dot_dot=*/true);
+    return std::string(Result);
+  }
+
+  // Replace mlir::OpaqueLocs with mlir::FileLineColLocs
+  void convertToFileLocations(schir::Context& C, mlir::Operation* Op) {
+    if (!C.SourceManager)
+      return;
+    struct Entry {
+      mlir::StringAttr Path;
+      SourceLineTable Lines;
+    };
+    llvm::DenseMap<unsigned, std::optional<Entry>> Files;
+    mlir::AttrTypeReplacer Replacer;
+    Replacer.addReplacement([&](mlir::OpaqueLoc OLoc) -> mlir::Attribute {
+      schir::SourceLocation Loc(mlir::OpaqueLoc
+        ::getUnderlyingLocationOrNull<schir::SourceLocationEncoding*>(OLoc));
+      schir::SourceFile File = C.SourceManager->getFile(Loc);
+      if (!File.isValid())
+        return OLoc.getFallbackLocation();
+      std::optional<Entry>& E = Files[File.StartLoc.getEncoding()];
+      if (!E)
+        E = Entry{
+            mlir::StringAttr::get(Op->getContext(), normalizePath(File.Name)),
+            SourceLineTable(File)};
+      auto [Line, Column] = E->Lines.getLineAndColumn(Loc);
+      return mlir::FileLineColLoc::get(E->Path, Line, Column);
+    });
+    Replacer.recursivelyReplaceElementsIn(Op, /*replaceAttrs=*/false,
+                                          /*replaceLocs=*/true);
+  }
+
+  // Replace mlir::FileLineColLocs with mlir::OpaqueLocs
+  // Leave the locations of files that cannot be opened.
+  void convertToSourceLocations(schir::Context& C, mlir::Operation* Op) {
+    if (!C.OpenSourceFileFn)
+      return;
+    llvm::DenseMap<mlir::StringAttr, std::optional<SourceLineTable>> Files;
+    mlir::AttrTypeReplacer Replacer;
+    Replacer.addReplacement([&](mlir::FileLineColLoc FLoc) -> mlir::Attribute {
+      auto [Itr, IsNew] = Files.try_emplace(FLoc.getFilename());
+      if (IsNew) {
+        schir::SourceFile File
+          = C.OpenSourceFileFn(normalizePath(FLoc.getFilename()));
+        if (File.isValid())
+          Itr->second = SourceLineTable(File);
+      }
+      if (!Itr->second)
+        return FLoc;
+      schir::SourceLocation Loc
+        = Itr->second->getLocation(FLoc.getLine(), FLoc.getColumn());
+      if (!Loc.isValid())
+        return FLoc;
+      return mlir::OpaqueLoc::get(Loc.getOpaqueEncoding(), FLoc.getContext());
+    });
+    Replacer.recursivelyReplaceElementsIn(Op, /*replaceAttrs=*/false,
+                                          /*replaceLocs=*/true);
+  }
+
   // Read a module file as bytecode or text.
   mlir::OwningOpRef<mlir::ModuleOp> readModuleFile(mlir::MLIRContext* MCtx,
                                                    llvm::StringRef Filename) {
@@ -1030,11 +1096,13 @@ namespace {
   }
 
   // Move the libraries of a module file that are not loaded into TopOp.
-  void mergeModuleFile(mlir::ModuleOp TopOp, mlir::ModuleOp File) {
+  void mergeModuleFile(schir::Context& C, mlir::ModuleOp TopOp,
+                       mlir::ModuleOp File) {
     for (mlir::Operation& Op : llvm::make_early_inc_range(*File.getBody())) {
       auto Sym = dyn_cast<mlir::SymbolOpInterface>(Op);
       if (Sym && TopOp.lookupSymbol(Sym.getName()))
         continue;
+      convertToSourceLocations(C, &Op);
       Op.moveBefore(TopOp.getBody(), TopOp.getBody()->end());
     }
   }
@@ -1249,7 +1317,7 @@ bool Context::TryLoadPrebuiltModule(llvm::StringRef MangledName,
       !isPrebuiltFresh(Lib, Status.getLastModificationTime(), SourcePath))
     return false;
 
-  mergeModuleFile(TopOp, *File);
+  mergeModuleFile(*this, TopOp, *File);
   return true;
 }
 
@@ -1291,6 +1359,7 @@ bool Context::WritePrebuiltModule(llvm::StringRef MangledName,
   // Write a top level module that contains only the library.
   mlir::OwningOpRef<mlir::ModuleOp> File = mlir::ModuleOp::create(Lib.getLoc());
   File->push_back(Lib.clone());
+  convertToFileLocations(*this, *File);
   llvm::Error Err = llvm::writeToOutput(Filename,
       [&](llvm::raw_ostream& OS) -> llvm::Error {
     if (mlir::failed(mlir::writeBytecodeToFile(*File, OS)))
@@ -1312,16 +1381,8 @@ bool Context::LoadModuleFile(llvm::StringRef Filename) {
     = readModuleFile(TopOp->getContext(), Filename);
   if (!File)
     return true;
-  mergeModuleFile(TopOp, *File);
+  mergeModuleFile(*this, TopOp, *File);
   return false;
-}
-
-// Make a path absolute and remove its dots.
-static std::string normalizePath(llvm::StringRef Path) {
-  llvm::SmallString<128> Result(Path);
-  llvm::sys::fs::make_absolute(Result);
-  llvm::sys::path::remove_dots(Result, /*remove_dot_dot=*/true);
-  return std::string(Result);
 }
 
 std::string Context::FindIncludeFile(llvm::StringRef Filename) {
