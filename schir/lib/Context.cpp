@@ -1088,11 +1088,11 @@ namespace {
                                           /*replaceLocs=*/true);
   }
 
-  // Read a module file as bytecode or text.
+  // Read a module file as bytecode or text without verifying it.
   mlir::OwningOpRef<mlir::ModuleOp> readModuleFile(mlir::MLIRContext* MCtx,
                                                    llvm::StringRef Filename) {
-    return mlir::parseSourceFile<mlir::ModuleOp>(Filename,
-                                                 mlir::ParserConfig(MCtx));
+    return mlir::parseSourceFile<mlir::ModuleOp>(
+        Filename, mlir::ParserConfig(MCtx, /*verifyAfterParse=*/false));
   }
 
   // Move the libraries of a module file that are not loaded into TopOp.
