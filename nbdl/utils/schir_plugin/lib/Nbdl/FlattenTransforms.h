@@ -135,10 +135,6 @@ void populateMatchPatterns(mlir::RewritePatternSet& PS, SchirClangMutex* SCM);
 // Add the patterns that resolve the paths, parents, and roots of stores to PS.
 void populateStorePathPatterns(mlir::RewritePatternSet& PS);
 
-// Resolve the parents of stores and forward matches on store_compose
-// once the loops are finalized (ie their invariant arguments are removed.)
-llvm::LogicalResult resolveStoreParents(mlir::Operation* Root);
-
 // Check that every block argument of store type outside of a match-fn
 // is introduced by a match-like operation and that every get_parent
 // and get_root outside of a match-fn is resolved.
@@ -168,9 +164,9 @@ void eraseEmptyNotifyHandlers(mlir::Operation* Root);
 // Add the patterns that simplify loops to PS.
 void populateLoopPatterns(mlir::RewritePatternSet& PS);
 
-// Simplify every loop (inner loops first) and check the remaining
-// loops after the inference passes.
-llvm::LogicalResult finalizeLoops(mlir::Operation* Root);
+// Check that each loop passes its names and closures unchanged and has a
+// base case.
+llvm::LogicalResult checkLoops(mlir::Operation* Root);
 
 // Add the patterns that inline visits and extracts to PS.
 void populateInlinePatterns(mlir::RewritePatternSet& PS, SchirClangMutex* SCM);

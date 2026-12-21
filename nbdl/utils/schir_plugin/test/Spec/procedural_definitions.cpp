@@ -54,11 +54,12 @@ namespace foo {
       (return (visit '|std::plus<int>{}| A B)))))
 
 ; // Define a match-fn with a runtime arity and its C++ wrapper.
+; // Expect no store for the unused parameter.
 ; // CHECK-LABEL: nbdl.define_match_fn @"::foo::proc_second.match_fn"
 ; // CHECK-SAME: (%arg0: !nbdl.store, %arg1: !nbdl.store, %arg2: !nbdl.store)
 ; // CHECK-LABEL: func.func @"::foo::proc_second"
 ; // CHECK-SAME: (%arg0: !nbdl.unknown, %arg1: !nbdl.unknown, %arg2: !nbdl.unknown)
-; // CHECK-COUNT-3: "nbdl.lift_store"
+; // CHECK-COUNT-2: "nbdl.lift_store"
 (define Second
   (make-match-fn (current-source-loc) (Name "second") 3
     (lambda (A B Fn)

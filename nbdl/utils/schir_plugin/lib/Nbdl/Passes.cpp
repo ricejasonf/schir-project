@@ -213,10 +213,9 @@ llvm::LogicalResult runInferencePasses(mlir::Operation* Op,
   });
   if (HasError)
     return llvm::failure();
-  if (llvm::failed(finalizeLoops(Op)))
+  if (llvm::failed(checkLoops(Op)))
     return llvm::failure();
-  if (llvm::failed(resolveStoreParents(Op)) ||
-      llvm::failed(checkStoreParents(Op)) ||
+  if (llvm::failed(checkStoreParents(Op)) ||
       llvm::failed(resolveStorePaths(Op)) ||
       llvm::failed(checkMatchPaths(Op)) ||
       llvm::failed(checkListenAndNotify(Op)))

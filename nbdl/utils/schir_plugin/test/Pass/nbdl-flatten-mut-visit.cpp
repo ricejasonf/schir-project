@@ -57,12 +57,12 @@ struct holder {
 ; // CHECK: ^bb0([[HOLDER:%arg[0-9]+]]: !nbdl.store<!nbdl.cpp<"foo::holder">>):
 ; // CHECK: [[COUNT:%[0-9]+]] = "nbdl.get"([[HOLDER]],
 ; // CHECK-NOT: "nbdl.visit"
-; // CHECK: "nbdl.visit"(%arg{{[0-9]+}}, [[COUNT]]) <{mutArgs = array<i32: 0>}>
-(define-match-fn test_visit_mut_inlined (Store Fn)
+; // CHECK: "nbdl.visit"({{%[0-9]+}}, [[COUNT]]) <{mutArgs = array<i32: 0>}>
+(define-match-fn test_visit_mut_inlined (Store)
   (match (get Store)
     ('foo::holder =>
      (lambda (Holder)
-       (visit test_visit_mut (get Holder '.count) Fn)))))
+       (visit test_visit_mut (get Holder '.count) '|nbdl::noop_t{}|)))))
 
 ; // Keep the attribute of a visit inlined from a closure.
 ; // CHECK-LABEL: @test_visit_mut_closure(

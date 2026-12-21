@@ -17,6 +17,30 @@ using nbdl_spec::needsResolveT;
 using namespace nbdl_spec::flatten;
 
 namespace {
+// Return true if Name is the name of a match-fn in the module of Op.
+bool isMatchFnName(mlir::Operation* Op, mlir::FlatSymbolRefAttr Name) {
+  auto M = Op->getParentOfType<mlir::ModuleOp>();
+  return M && M.lookupSymbol<nbdl_spec::DefineMatchFnOp>(Name);
+}
+
+// Return true if V may be from the name of a match-fn, a closure, or a parameter
+// of a match-fn or closure.
+bool mayBecomeCallee(mlir::Value V) {
+  V = nbdl_spec::lookThroughLoopArgs(V);
+  auto Arg = dyn_cast<mlir::BlockArgument>(V);
+  mlir::Operation* Owner = Arg ? Arg.getOwner()->getParentOp()
+                               : V.getDefiningOp();
+  if (auto FN = dyn_cast<nbdl_spec::FuncNameOp>(Owner))
+    return isMatchFnName(FN, FN.getNameAttr());
+  if (isa<nbdl_spec::DefineMatchFnOp, nbdl_spec::ClosureOp,
+          nbdl_spec::ReturnClosureOp>(Owner))
+    return true;
+  if (!isa<nbdl_spec::MatchLike, nbdl_spec::LiftStoreOp,
+           nbdl_spec::GetParentOp, nbdl_spec::GetRootOp>(Owner))
+    return false;
+  return llvm::any_of(Owner->getOperands(), mayBecomeCallee);
+}
+
 // Return true if the flatten pass may inline a visit.
 bool mayInlineVisit(nbdl_spec::VisitOp Op) {
   if (Op.getSfinae() || Op.getValidCppCrossMap())
@@ -28,7 +52,9 @@ bool mayInlineVisit(nbdl_spec::VisitOp Op) {
   mlir::Type T = Op.getFn().getType();
   if (mlir::Type AltT = getSingleAltT(T))
     T = AltT;
-  return needsResolveT(T) || isa<nbdl_spec::FuncNameType>(T);
+  if (auto FT = dyn_cast<nbdl_spec::FuncNameType>(T))
+    return isMatchFnName(Op, FT.getName());
+  return needsResolveT(T) && mayBecomeCallee(Op.getFn());
 }
 
 // Return true if no visit within a loop may be inlined so
@@ -65,14 +91,18 @@ bool isNameType(mlir::Type T) {
 
 // Return true if every continue of a loop passes a value to the
 // block argument that is the same in every iteration. (ie the block
-// argument itself, the initial value, or the same name.)
+// argument itself, the initial value, the same name, or the same closure.)
 bool isInvariantLoopArg(nbdl_spec::LoopOp Loop, mlir::BlockArgument Arg,
                         llvm::ArrayRef<nbdl_spec::ContinueOp> Continues) {
   mlir::Value Init = Loop.getInits()[Arg.getArgNumber()];
   mlir::Attribute InitName = getNameAttr(Init);
+  bool IsName = isNameType(Arg.getType());
   return llvm::all_of(Continues, [&](nbdl_spec::ContinueOp C) {
     mlir::Value V = C.getArgs()[Arg.getArgNumber()];
-    return V == Arg || V == Init || (InitName && getNameAttr(V) == InitName);
+    return V == Arg || V == Init ||
+           (InitName && getNameAttr(V) == InitName) ||
+           (IsName && nbdl_spec::lookThroughLoopArgs(V) ==
+                      nbdl_spec::lookThroughLoopArgs(Init));
   });
 }
 
@@ -143,16 +173,11 @@ void nbdl_spec::flatten::populateLoopPatterns(mlir::RewritePatternSet& PS) {
 }
 
 llvm::LogicalResult
-nbdl_spec::flatten::finalizeLoops(mlir::Operation* Root) {
-  llvm::SmallVector<nbdl_spec::LoopOp, 8> Loops;
-  Root->walk([&](nbdl_spec::LoopOp Loop) { Loops.push_back(Loop); });
-
+nbdl_spec::flatten::checkLoops(mlir::Operation* Root) {
   bool HasError = false;
-  mlir::IRRewriter Rewriter(Root->getContext());
-  for (nbdl_spec::LoopOp Loop : Loops) {
+  Root->walk([&](nbdl_spec::LoopOp Loop) {
     llvm::SmallVector<nbdl_spec::ContinueOp, 4> Continues =
       getContinues(Loop);
-    bool IsValid = true;
     for (mlir::BlockArgument Arg : Loop.getBody().getArguments()) {
       // A compile time value cannot be carried.
       if (!isNameType(Arg.getType()))
@@ -163,14 +188,10 @@ nbdl_spec::flatten::finalizeLoops(mlir::Operation* Root) {
         C.emitError("recursive visit must pass the same function, "
                     "member name, or closure as argument ")
           << Arg.getArgNumber();
-        IsValid = false;
+        HasError = true;
       }
     }
-    if (IsValid)
-      (void)simplifyLoop(Loop, Rewriter);
-    else
-      HasError = true;
-  }
+  });
   if (HasError)
     return llvm::failure();
 

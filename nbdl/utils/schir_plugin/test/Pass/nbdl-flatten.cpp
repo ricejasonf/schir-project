@@ -176,11 +176,15 @@ struct nbdl::get_impl<foo::keyed> {
 (define-match-fn test_inline_callee (X Fn)
   (visit Fn X))
 
+; // Keep the loop of a callee that visits a parameter of the match-fn.
 ; // CHECK-LABEL: @test_inline_visit
 ; // CHECK-SAME: ([[STORE:%arg[0-9]+]]: !nbdl.store, [[FN:%arg[0-9]+]]: !nbdl.store)
 ; // CHECK: "nbdl.match"([[STORE]])
 ; // CHECK-NEXT: ^bb0([[ARG:%arg[0-9]+]]: !nbdl.store<!nbdl.cpp<"foo::not_a_store">>):
-; // CHECK-NEXT: [[VISIT:%[0-9]+]] = "nbdl.visit"([[FN]], [[ARG]])
+; // CHECK-NEXT: "nbdl.loop"([[ARG]], [[FN]]) <{fn = @test_inline_callee}>
+; // CHECK-NEXT: ^bb0([[LOOP_ARG:%arg[0-9]+]]: !nbdl.store<!nbdl.cpp<"foo::not_a_store">>,
+; // CHECK-SAME: [[LOOP_FN:%arg[0-9]+]]: !nbdl.store):
+; // CHECK-NEXT: [[VISIT:%[0-9]+]] = "nbdl.visit"([[LOOP_FN]], [[LOOP_ARG]])
 ; // CHECK-NEXT: "nbdl.discard"([[VISIT]])
 (define-match-fn test_inline_visit (Store Fn)
   (match (get Store)
@@ -584,12 +588,13 @@ struct nbdl::get_impl<foo::keyed> {
 ; // CHECK-LABEL: @test_get_parent_inlined(
 ; // CHECK: ^bb0([[HOLDER:%arg[0-9]+]]: !nbdl.store<!nbdl.cpp<"foo::holder">>):
 ; // CHECK-NOT: "nbdl.get_parent"
-; // CHECK: "nbdl.visit"(%arg{{[0-9]+}}, [[HOLDER]])
-(define-match-fn test_get_parent_inlined (Store Fn)
+; // CHECK: "nbdl.visit"({{%[0-9]+}}, [[HOLDER]])
+(define-match-fn test_get_parent_inlined (Store)
   (match (get Store)
     ('foo::holder =>
      (lambda (Holder)
-       (visit test_get_parent_callee (get Holder '.plain) Fn)))))
+       (visit test_get_parent_callee (get Holder '.plain)
+              '|nbdl::noop_t{}|)))))
 
 ; // Expect the root of a lifted value to be itself.
 ; // CHECK-LABEL: @test_get_root_lift_store(

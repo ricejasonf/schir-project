@@ -258,23 +258,6 @@ void nbdl_spec::flatten::populateStorePathPatterns(
 }
 
 llvm::LogicalResult
-nbdl_spec::flatten::resolveStoreParents(mlir::Operation* Root) {
-  // Do not touch any other operation (e.g. erase a dead closure.)
-  llvm::SmallVector<mlir::Operation*, 8> Ops;
-  Root->walk([&](mlir::Operation* Op) {
-    if (isa<nbdl_spec::MatchOp, nbdl_spec::GetParentOp,
-            nbdl_spec::GetRootOp>(Op))
-      Ops.push_back(Op);
-  });
-  mlir::RewritePatternSet PS(Root->getContext());
-  PS.add<ForwardStoreComposeMatch, ResolveGetParent, ResolveGetRoot>(
-      Root->getContext());
-  mlir::GreedyRewriteConfig Config;
-  Config.setStrictness(mlir::GreedyRewriteStrictness::ExistingAndNewOps);
-  return mlir::applyOpPatternsGreedily(Ops, std::move(PS), Config);
-}
-
-llvm::LogicalResult
 nbdl_spec::flatten::checkStoreParents(mlir::Operation* Root) {
   bool HasError = false;
   Root->walk<mlir::WalkOrder::PreOrder>([&](mlir::Operation* Op) {

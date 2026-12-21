@@ -1100,9 +1100,9 @@ def Nbdl_LoopOp : Nbdl_Op<"loop", [Terminator,
     Let the flatten pass create L when it inlines a visit on F with the
     arguments of the visit as the initial values. Let it replace a visit
     on F in tail position within L with a nbdl.continue of L. Once no
-    visit within L may be inlined (or after the inference passes), inline
-    the body of L if no nbdl.continue continues L, and remove each block
-    argument that every nbdl.continue of L passes unchanged.
+    visit within L may be inlined, inline the body of L if no nbdl.continue
+    continues L, and remove each block argument that every nbdl.continue of
+    L passes unchanged.
   }];
 
   let arguments = (ins FlatSymbolRefAttr:$fn, Variadic<AnyType>:$inits);
