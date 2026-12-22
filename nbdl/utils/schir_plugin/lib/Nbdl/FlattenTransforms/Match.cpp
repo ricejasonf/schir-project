@@ -84,7 +84,7 @@ struct InlineMatch : OpRewriteSchirClang<nbdl_spec::MatchOp> {
           Op, cast<nbdl_spec::StructType>(StoreAltT))
       : getCppTypename(Store);
     if (IsCppAlias && CppTypeStr.empty())
-      return Rewriter.notifyMatchFailure(Op, "alias is forward declared");
+      return Rewriter.notifyMatchFailure(Op, "alias has a delayed definition");
     if (!CppTypeStr.empty()) {
       bool IsIdentity = false;
       schir::SourceLocation Loc(mlir::OpaqueLoc

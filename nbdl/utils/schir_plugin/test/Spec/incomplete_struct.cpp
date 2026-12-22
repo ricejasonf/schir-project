@@ -39,24 +39,24 @@ inline bool is_odd(int X) {
             holder_v
             outer_v)
 
-; // Define a complete struct without a forward declaration.
+; // Do not delay the definition of a complete struct.
 ; // CHECK-LABEL: sym_name = "::foo::complete_s"
-; // CHECK-NOT: nbdl.forward_declared
+; // CHECK-NOT: nbdl.delayed_def
 ; // CHECK-LABEL: sym_name = "::foo::holder_s"
 (define-struct complete_s (X)
   (member: '.x 'int (init-args: X)))
 
-; // Forward declare a struct with a member whose type is inferred.
-; // CHECK: }) {nbdl.forward_declared} : () -> ()
+; // Delay the definition of a struct with a member whose type is inferred.
+; // CHECK: }) {nbdl.delayed_def} : () -> ()
 (define-struct holder_s (X)
   (member: '.x 'int (init-args: X))
   (member: '.v !auto
     (init-args: (extract (yield)
                   (visit yield (visit 'foo::add_one (construct 'int 3)))))))
 
-; // Forward declare a struct with an incomplete struct member.
+; // Delay the definition of a struct with an incomplete struct member.
 ; // CHECK-LABEL: sym_name = "::foo::outer_s"
-; // CHECK: }) {nbdl.forward_declared} : () -> ()
+; // CHECK: }) {nbdl.delayed_def} : () -> ()
 (define-struct outer_s (X)
   (member: '.h holder_s (init-args: X)))
 
@@ -64,7 +64,7 @@ inline bool is_odd(int X) {
 ; // CHECK-LABEL: sym_name = "::foo::choice_s"
 ; // CHECK: "nbdl.construct"()
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, f32>
-; // CHECK: }) {nbdl.forward_declared} : () -> ()
+; // CHECK: }) {nbdl.delayed_def} : () -> ()
 (define-struct choice_s ()
   (member: '.v !auto
     (init-args: (extract (yield)
@@ -73,10 +73,10 @@ inline bool is_odd(int X) {
                     (visit yield (construct 'int 1))
                     (visit yield 2.0))))))
 
-; // Forward declare an alias of an incomplete struct.
+; // Delay the definition of an alias of an incomplete struct.
 ; // CHECK: "nbdl.define_alias"()
 ; // CHECK-SAME: sym_name = "::foo::holder_alias"
-; // CHECK-SAME: {nbdl.forward_declared}
+; // CHECK-SAME: {nbdl.delayed_def}
 (define-alias holder_alias holder_s)
 
 ; // Get a member of an incomplete struct without Clang.

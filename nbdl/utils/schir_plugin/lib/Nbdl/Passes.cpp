@@ -24,15 +24,16 @@ using llvm::dyn_cast;
 using namespace nbdl_spec::flatten;
 
 namespace {
-// Return the first forward-declared struct among T and its nested types.
-nbdl_spec::StructType findForwardDeclaredStruct(
+// Return the first struct with a delayed definition among T and its
+// nested types.
+nbdl_spec::StructType findDelayedDefStruct(
     mlir::ModuleOp M, mlir::Type T,
     llvm::SmallPtrSetImpl<mlir::Type>& Visited) {
   if (!Visited.insert(T).second)
     return {};
   if (auto StructT = dyn_cast<nbdl_spec::StructType>(T)) {
     nbdl_spec::StructLike Def = nbdl_spec::lookupStructLike(M, StructT);
-    if (Def && Def.isForwardDeclared())
+    if (Def && Def.hasDelayedDef())
       return StructT;
   }
   auto HasNested = dyn_cast<nbdl_spec::HasNestedTypes>(T);
@@ -41,13 +42,14 @@ nbdl_spec::StructType findForwardDeclaredStruct(
   llvm::SmallVector<mlir::Type, 4> Nested;
   HasNested.getNestedTypes(M, Nested);
   for (mlir::Type SubT : Nested)
-    if (auto Found = findForwardDeclaredStruct(M, SubT, Visited))
+    if (auto Found = findDelayedDefStruct(M, SubT, Visited))
       return Found;
   return {};
 }
 
 // Attach a note to Diag at the first visit in Root with an unresolved
-// result and an argument whose type contains a forward-declared struct.
+// result and an argument whose type contains a struct with
+// a delayed definition.
 void attachIncompleteVisitArgNote(mlir::InFlightDiagnostic& Diag,
                                   mlir::Operation* Root) {
   Root->walk([&](nbdl_spec::VisitOp Visit) {
@@ -57,7 +59,7 @@ void attachIncompleteVisitArgNote(mlir::InFlightDiagnostic& Diag,
     llvm::SmallPtrSet<mlir::Type, 8> Visited;
     for (mlir::Value Arg : Visit.getArgs()) {
       if (auto Incomplete =
-            findForwardDeclaredStruct(M, Arg.getType(), Visited)) {
+            findDelayedDefStruct(M, Arg.getType(), Visited)) {
         Diag.attachNote(Visit.getLoc())
           << "visit argument has incomplete type: "
           << Incomplete.getName().getValue();

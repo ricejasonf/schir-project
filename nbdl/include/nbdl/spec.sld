@@ -38,8 +38,8 @@
       (load-builtin "nbdl_run_flatten_pass"))
     (define nbdl_run_inference_passes
       (load-builtin "nbdl_run_inference_passes"))
-    (define forward-declared-struct-op?
-      (load-builtin "nbdl_spec_is_forward_declared_struct"))
+    (define delayed-def-op?
+      (load-builtin "nbdl_spec_has_delayed_def"))
     (define nbdl_spec_raw_variant_type
       (load-builtin "nbdl_spec_raw_variant_type"))
     (define nbdl_spec_variant_holder_type
@@ -242,10 +242,10 @@
     (define (%struct-def? Def)
       (eq? (top-level-def-kind Def) 'struct))
 
-    ;; Return true if declare-cpp forward declared the struct of Def.
-    (define (%forward-declared-struct-def? Def)
+    ;; Return true if the struct of Def must be defined after inference.
+    (define (%delayed-struct-def? Def)
       (and (%struct-def? Def)
-           (forward-declared-struct-op? (top-level-def-op Def))))
+           (delayed-def-op? (top-level-def-op Def))))
 
     ;; Copy each struct definition into the lower-module
     ;; so nbdl-lower can convert struct types to tuples.
@@ -303,14 +303,20 @@
           (%create-top-level-ops Defs)
           (%check-exports-defined Defs))
         %reset-module)
-      ;; Define each struct or forward declare one with inferred members.
+      ;; Forward declare every struct.
       (for-each (emit-cpp Module declare-cpp)
                 (%filter-ops CppDefs %struct-def?))
+      ;; Define each struct that does not depend on inference.
+      (for-each (emit-cpp Module translate-cpp)
+                (%filter-ops CppDefs
+                             (lambda (Def)
+                               (and (%struct-def? Def)
+                                    (not (%delayed-struct-def? Def))))))
       ;; Infer types and simplify operations.
       (run-inference-passes Module)
-      ;; Define each struct that is forward declared.
+      ;; Define each remaining struct.
       (for-each (emit-cpp Module translate-cpp)
-                (%filter-ops CppDefs %forward-declared-struct-def?))
+                (%filter-ops CppDefs %delayed-struct-def?))
       (for-each (emit-cpp Module declare-cpp) (%filter-ops CppDefs %fn-def?))
       ; TODO Make notify-handlers export the same as the subject type.
       ;      (ie not hard coded to C++)

@@ -744,16 +744,15 @@ void nbdl_spec_is_store(schir::Context& C, schir::ValueRefs Args) {
 }
 
 // Return true if the mlir.operation is a nbdl.define_struct
-// or nbdl.define_alias that declare-cpp forward declared.
-void nbdl_spec_is_forward_declared_struct(schir::Context& C,
-                                          schir::ValueRefs Args) {
+// or nbdl.define_alias with a delayed definition.
+void nbdl_spec_has_delayed_def(schir::Context& C, schir::ValueRefs Args) {
   if (Args.size() != 1)
     return C.RaiseError("invalid arity");
   auto* Op = dyn_cast<mlir::Operation>(Args.front());
   if (!Op)
     return C.RaiseError("expecting mlir.operation: {}", Args.front());
   auto Def = dyn_cast<nbdl_spec::StructLike>(Op);
-  C.Cont(schir::Bool(Def && Def.isForwardDeclared()));
+  C.Cont(schir::Bool(Def && Def.hasDelayedDef()));
 }
 
 // Get the list of the notify handlers that the flatten pass created

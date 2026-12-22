@@ -439,10 +439,11 @@ def Nbdl_StructLike : OpInterface<"StructLike"> {
             $_op.getCpp(), $_op.getStable());
       }]>,
     InterfaceMethod<[{
-        Return true if the C++ translation forward declared the type.
+        Return true if the C++ class of the type is only declared until
+        its definition is written after inference.
       }],
-      "bool", "isForwardDeclared", (ins), [{}], [{
-        return $_op->hasAttr(::nbdl_spec::ForwardDeclaredAttrName);
+      "bool", "hasDelayedDef", (ins), [{}], [{
+        return $_op->hasAttr(::nbdl_spec::DelayedDefAttrName);
       }]>
   ];
 }

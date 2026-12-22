@@ -228,7 +228,7 @@ std::string nbdl_spec::getDefinedStructCppTypename(mlir::Operation* From,
   if (!T.getCpp())
     return {};
   StructLike Def = lookupStructLike(From, T);
-  if (!Def || Def.isForwardDeclared())
+  if (!Def || Def.hasDelayedDef())
     return {};
   return T.getName().getValue().str();
 }

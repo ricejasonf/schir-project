@@ -14,8 +14,7 @@ namespace nbdl_spec {
 
 enum class TranslateMode {
   Definition,
-  // Forward declare functions and incomplete structs, and fully define
-  // complete structs.
+  // Forward declare functions, structs and aliases.
   Declaration,
   // Define a C++ function that calls a function lowered to LLVM
   // via its C adapter (see the nbdl-c-adapter pass.)

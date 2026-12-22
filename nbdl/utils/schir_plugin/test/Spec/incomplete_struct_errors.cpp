@@ -18,8 +18,8 @@ int take(T const& X) {
   return X.v;
 }
 
-// Leave a C++ visit with a forward-declared struct argument unresolved
-// and name the struct in the error.
+// Leave a C++ visit unresolved if the definition of a struct argument is
+// delayed and name the struct in the error.
 
 #ifdef TEST_FUNC_RESULT
 // expected-error@* {{nbdl inference passes failed}}

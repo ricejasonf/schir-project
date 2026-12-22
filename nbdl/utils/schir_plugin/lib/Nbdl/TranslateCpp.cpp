@@ -1114,21 +1114,21 @@ class DefineStructWriter : public NbdlSpecWriter {
 public:
   using NbdlSpecWriter::NbdlSpecWriter;
 
-  // Define a complete struct or alias or forward declare an incomplete one,
-  // or one with an init function, marking it with ForwardDeclaredAttrName.
+  // Forward declare a struct or alias and mark an incomplete one, or one
+  // with an init function, with DelayedDefAttrName.
   void DeclareStructLike(StructLike Op) {
     auto StructDef = dyn_cast<DefineStructOp>(Op.getOperation());
-    if ((StructDef && StructDef.isExternal()) ||
-        (Op.isComplete() && !(StructDef && StructDef.getInitFn())))
-      return VisitStructLike(Op);
+    if (StructDef && StructDef.isExternal())
+      return;
     SetLoc(Op.getLoc());
     llvm::StringRef ClassKey = StructDef && StructDef.isTag() ? "struct"
                                                               : "class";
     OS << ClassKey << ' '
        << DropNamespacePrefix(mlir::SymbolTable::getSymbolName(Op)) << ";\n";
     Flush();
-    Op->setAttr(ForwardDeclaredAttrName,
-                mlir::UnitAttr::get(Op.getContext()));
+    if (!Op.isComplete() || (StructDef && StructDef.getInitFn()))
+      Op->setAttr(DelayedDefAttrName,
+                  mlir::UnitAttr::get(Op.getContext()));
   }
 
   // Define a struct or alias.

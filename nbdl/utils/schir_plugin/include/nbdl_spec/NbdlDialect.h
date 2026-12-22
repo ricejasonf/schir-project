@@ -45,8 +45,8 @@ inline constexpr llvm::StringLiteral CAdapterAttrName = "nbdl.c_adapter";
 
 // Mark a C++-visible struct whose C++ class is only declared until its
 // definition is written after inference.
-inline constexpr llvm::StringLiteral ForwardDeclaredAttrName =
-  "nbdl.forward_declared";
+inline constexpr llvm::StringLiteral DelayedDefAttrName =
+  "nbdl.delayed_def";
 
 // The attribute that marks a function created by the flatten pass to
 // notify the listeners of a message type on a root type. Its parameters
