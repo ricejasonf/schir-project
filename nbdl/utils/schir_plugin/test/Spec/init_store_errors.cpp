@@ -19,13 +19,12 @@ inline constexpr record_t record{};
 
 namespace foo {
 // Give a member more than one hook.
-// expected-error@+8 {{expecting at most one init-store: .x}}
+// expected-error@+7 {{expecting at most one init-store: .x}}
 // expected-note@* {{error raised here}}
 #pragma schir_scheme
 {
 (import (nbdl spec))
 (define-match-fn ignore (Self Ctx) (noop Self))
-(export-cpp twice_hook)
 (define-struct twice_hook ()
   (member: '.x 'int (init-args: 1) (init-store: ignore) (init-store: ignore)))
 (finalize-module)

@@ -4,7 +4,7 @@
 #include <nbdl/spec.hpp>
 
 // Errors are reported at the name of the definition.
-// expected-note@* 19 {{error raised here}}
+// expected-note@* 24 {{error raised here}}
 
 // Finalize before (nbdl spec spirv) registers a shader backend.
 // expected-error@+5 {{export-shader requires a shader backend such as (nbdl spec spirv): shader_without_backend}}
@@ -13,6 +13,29 @@
 (import (nbdl spec))
 (export-shader shader_without_backend)
 (define-fn shader_without_backend () -> () (return))
+(finalize-module)
+}
+
+// Report each undefined name at its export.
+// expected-error@+8 {{exported name is not defined: undefined_cpp}}
+// expected-error@+8 {{exported name is not defined: undefined_c}}
+// expected-error@+8 {{exported name is not defined: undefined_c_internal}}
+// expected-error@*:* {{exported name is not defined: undefined_procedural}}
+// expected-error@+8 {{exported name is not defined: defined_in_scheme}}
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir base) define))
+(export-cpp defined_fn undefined_cpp defined_match_fn defined_struct)
+(export-c undefined_c)
+(export-c-internal undefined_c_internal)
+(export-cpp* "undefined_procedural")
+(export-cpp defined_in_scheme)
+(define defined_in_scheme 5)
+(define-fn defined_fn () -> () (return))
+(define-match-fn defined_match_fn (Store Fn)
+  (visit Fn Store))
+(define-struct defined_struct ()
+  (member: '.x 'int (init-args: 1)))
 (finalize-module)
 }
 

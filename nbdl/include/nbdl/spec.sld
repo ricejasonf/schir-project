@@ -164,10 +164,10 @@
     ;;      translation units, we need to properly handle the external
     ;;      linkage of lowered functions and anonymous namespaces.
     (define (top-level-name Name)
-      (if (or (memq Name export-cpp-names)
-              (memq Name export-c-names)
-              (memq Name export-c-internal-names)
-              (memq Name export-shader-names))
+      (if (or (assq Name export-cpp-names)
+              (assq Name export-c-names)
+              (assq Name export-c-internal-names)
+              (assq Name export-shader-names))
         (namespace-prefix Name)
         Name))
 
@@ -304,7 +304,8 @@
         (lambda () #f)
         (lambda ()
           (set! FinalizeShaders (%begin-shader-backend ShaderDefs))
-          (%create-top-level-ops Defs))
+          (%create-top-level-ops Defs)
+          (%check-exports-defined Defs))
         %reset-module)
       ;; Define each struct or forward declare one with inferred members.
       (for-each (emit-cpp Module declare-cpp)
@@ -427,39 +428,39 @@
     (define (%add-exports Def)
       (define Name (top-level-def-name Def))
       (cond
-        ((memq Name export-cpp-names)
+        ((assq Name export-cpp-names)
          (set! export-cpp-defs (%add-export export-cpp-defs Def)))
-        ((memq Name export-c-names)
+        ((assq Name export-c-names)
          (set! export-c-defs (%add-export export-c-defs Def)))
-        ((memq Name export-c-internal-names)
+        ((assq Name export-c-internal-names)
          (set! export-c-internal-defs
            (%add-export export-c-internal-defs Def))))
       ;; A function may be exported to a shader in addition to C.
-      (when (memq Name export-shader-names)
+      (when (assq Name export-shader-names)
         (set! export-shader-defs (%add-export export-shader-defs Def))))
 
     ;; Raise an error if Name is exported in conflicting ways or in a way
     ;; that a definition of the kind Kind cannot be.
     (define (%check-exports Loc Name Kind)
-      (when (and (memq Name export-cpp-names)
-                 (memq Name export-c-names))
+      (when (and (assq Name export-cpp-names)
+                 (assq Name export-c-names))
         (error-with-loc Loc "name cannot be exported to both C++ and C: {}"
                         Name))
-      (when (and (memq Name export-c-internal-names)
-                 (or (memq Name export-cpp-names)
-                     (memq Name export-c-names)))
+      (when (and (assq Name export-c-internal-names)
+                 (or (assq Name export-cpp-names)
+                     (assq Name export-c-names)))
         (error-with-loc Loc "internal name cannot also be exported: {}"
                         Name))
-      (when (and (memq Name export-cpp-names)
-                 (memq Name export-shader-names))
+      (when (and (assq Name export-cpp-names)
+                 (assq Name export-shader-names))
         (error-with-loc Loc
                         "name cannot be exported to both C++ and a shader: {}"
                         Name))
       (when (and (eq? Kind 'match-fn)
-                 (or (memq Name export-c-names)
-                     (memq Name export-c-internal-names)))
+                 (or (assq Name export-c-names)
+                     (assq Name export-c-internal-names)))
         (error-with-loc Loc "match-fn cannot be exported to C: {}" Name))
-      (when (and (eq? Kind 'match-fn) (memq Name export-shader-names))
+      (when (and (eq? Kind 'match-fn) (assq Name export-shader-names))
         (error-with-loc Loc "match-fn cannot be exported to a shader: {}"
                         Name)))
 
@@ -481,18 +482,33 @@
               (%set-top-level-def-op! Def TopLevelOp))))
         (lambda () (set! %in-top-level-op #f))))
 
-    ;; Create the op of each of Defs and raise the last error after all.
-    (define (%create-top-level-ops Defs)
-      (let Loop ((Defs Defs) (Error #f))
+    ;; Call Proc with each of Xs and raise the last error after all.
+    (define (%for-each-error Proc Xs)
+      (let Loop ((Xs Xs) (Error #f))
         (cond
-          ((pair? Defs)
+          ((pair? Xs)
            (let ((NewError (guard (E (else E))
-                             (%create-top-level-op (car Defs))
+                             (Proc (car Xs))
                              #f)))
              (when (and NewError Error)
                (report-error Error))
-             (Loop (cdr Defs) (or NewError Error))))
+             (Loop (cdr Xs) (or NewError Error))))
           (Error (raise Error)))))
+
+    ;; Create the op of each of Defs.
+    (define (%create-top-level-ops Defs)
+      (%for-each-error %create-top-level-op Defs))
+
+    ;; Raise an error for each exported name that none of Defs defines.
+    (define (%check-exports-defined Defs)
+      (define Names (map top-level-def-name Defs))
+      (%for-each-error
+        (lambda (Export)
+          (unless (memq (car Export) Names)
+            (error-with-loc (cdr Export) "exported name is not defined: {}"
+                            (car Export))))
+        (append export-cpp-names export-c-names
+                export-c-internal-names export-shader-names)))
 
     ;; Define the value of a definition that visit raises an error for
     ;; with a format string Message and Name.
@@ -512,7 +528,7 @@
     ;; Suffix the name of a match-fn exported to C++ so it is
     ;; distinct from the name of its wrapper. (see define-match-fn)
     (define (%match-fn-name Name)
-      (if (memq Name export-cpp-names)
+      (if (assq Name export-cpp-names)
         (string-append (namespace-prefix Name) ".match_fn")
         Name))
 
@@ -808,7 +824,7 @@
 
     ;; Return #t if the symbol Name is exported to C++.
     (define (%export-cpp-name? Name)
-      (and (memq Name export-cpp-names) #t))
+      (and (assq Name export-cpp-names) #t))
 
     ;; Convert a definition name to a symbol.
     (define (%name->symbol Name)
@@ -2130,7 +2146,7 @@
       (write (if (null? Module) (%main-module) (car Module)))
       (newline))
 
-    ;; Track the names of exports.
+    ;; Track the exported names as (Name . Loc).
     (define export-cpp-names '())
     (define export-c-names '())
     (define export-c-internal-names '())
@@ -2139,7 +2155,7 @@
     ;; Return true if Name is exported as Kind
     ;; ('cpp, 'c, 'c-internal, or 'shader.)
     (define (exported-as? Name Kind)
-      (and (memq Name (case Kind
+      (and (assq Name (case Kind
                         ((cpp) export-cpp-names)
                         ((c) export-c-names)
                         ((c-internal) export-c-internal-names)
@@ -2153,42 +2169,70 @@
     (define export-c-internal-defs '())
     (define export-shader-defs '())
 
+    ;; Create an entry of the exported names from a symbol or string Name.
+    (define (%export-name Name Loc)
+      (cons (%name->symbol Name) Loc))
+
+    ;; Create the entries of exported Names at the source location Loc.
+    (define (%export-names Names Loc)
+      (map (lambda (Name) (%export-name Name Loc)) Names))
+
     ;; Export Names to C++.
     (define (export-cpp* . Names)
-      (set! export-cpp-names
-        (append export-cpp-names (map %name->symbol Names))))
+      (%export-cpp (%export-names Names (current-source-loc))))
+
+    ;; Add Exports to the names of export-cpp.
+    (define (%export-cpp Exports)
+      (set! export-cpp-names (append export-cpp-names Exports)))
 
     ;; Export Names to C.
     (define (export-c* . Names)
-      (set! export-c-names
-        (append export-c-names (map %name->symbol Names))))
+      (%export-c (%export-names Names (current-source-loc))))
+
+    ;; Add Exports to the names of export-c.
+    (define (%export-c Exports)
+      (set! export-c-names (append export-c-names Exports)))
 
     ;; Export Names to the LLVM module without exposing declarations to C++.
     (define (export-c-internal* . Names)
-      (set! export-c-internal-names
-        (append export-c-internal-names (map %name->symbol Names))))
+      (%export-c-internal (%export-names Names (current-source-loc))))
+
+    ;; Add Exports to the names of export-c-internal.
+    (define (%export-c-internal Exports)
+      (set! export-c-internal-names (append export-c-internal-names Exports)))
 
     ;; Export Names to the backend registered via
     ;; register-shader-backend (e.g. by (nbdl spec spirv).)
     (define (export-shader* . Names)
-      (set! export-shader-names
-        (append export-shader-names (map %name->symbol Names))))
+      (%export-shader (%export-names Names (current-source-loc))))
+
+    ;; Add Exports to the names of export-shader.
+    (define (%export-shader Exports)
+      (set! export-shader-names (append export-shader-names Exports)))
 
     (define-syntax export-cpp
       (syntax-rules ()
-        ((export-cpp Name ...) (export-cpp* 'Name ...))))
+        ((export-cpp Name ...)
+         (%export-cpp
+           (list (%export-name 'Name (syntax-source-loc Name)) ...)))))
 
     (define-syntax export-c
       (syntax-rules ()
-        ((export-c Name ...) (export-c* 'Name ...))))
+        ((export-c Name ...)
+         (%export-c
+           (list (%export-name 'Name (syntax-source-loc Name)) ...)))))
 
     (define-syntax export-c-internal
       (syntax-rules ()
-        ((export-c-internal Name ...) (export-c-internal* 'Name ...))))
+        ((export-c-internal Name ...)
+         (%export-c-internal
+           (list (%export-name 'Name (syntax-source-loc Name)) ...)))))
 
     (define-syntax export-shader
       (syntax-rules ()
-        ((export-shader Name ...) (export-shader* 'Name ...))))
+        ((export-shader Name ...)
+         (%export-shader
+           (list (%export-name 'Name (syntax-source-loc Name)) ...)))))
 
     (define (run-pass-nbdl-flatten)
       (nbdl_run_flatten_pass

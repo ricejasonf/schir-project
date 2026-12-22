@@ -79,14 +79,13 @@ struct set_count {
 #pragma schir_scheme
 {
 (import (nbdl spec) (nbdl spec schlap))
-
-(export-cpp owned_value twin operand enclosing_arg match_path_then_use
-            held_element assign_owned assign_src)
 }
 
 #ifdef TEST_OWNED
 #pragma schir_scheme
 {
+(export-cpp owned_value)
+
 ; // Report a use of a value read from a node before a mut visit of the
 ; // node, and accept a use of a value read from it again.
 ; // OWNED: mut_visit_errors.cpp:[[@LINE+17]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::owned_value
@@ -113,6 +112,8 @@ struct set_count {
 #ifdef TEST_TWIN
 #pragma schir_scheme
 {
+(export-cpp twin)
+
 ; // Report a use of a value read from the twin of a store after a mut
 ; // visit of the store.
 ; // TWIN: mut_visit_errors.cpp:[[@LINE+18]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::twin
@@ -140,6 +141,8 @@ struct set_count {
 #ifdef TEST_OPERAND
 #pragma schir_scheme
 {
+(export-cpp operand)
+
 ; // Report an operand of a visit that is read from a mut operand of the
 ; // same visit.
 ; // OPERAND: mut_visit_errors.cpp:[[@LINE+11]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::operand
@@ -160,6 +163,8 @@ struct set_count {
 #ifdef TEST_ENCLOSING_ARG
 #pragma schir_scheme
 {
+(export-cpp enclosing_arg)
+
 ; // Report a use of the argument of an enclosing overload after a mut visit
 ; // of its root in a nested match, which nbdl.scope allows.
 ; // ARG: mut_visit_errors.cpp:[[@LINE+23]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::enclosing_arg
@@ -193,6 +198,8 @@ struct set_count {
 #ifdef TEST_MATCH_PATH
 #pragma schir_scheme
 {
+(export-cpp match_path_then_use)
+
 ; // Report a use of the argument whose path a same-root match-path takes
 ; // after a mut visit in the match-path.
 ; // PATH: mut_visit_errors.cpp:[[@LINE+19]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::match_path_then_use
@@ -221,6 +228,8 @@ struct set_count {
 #ifdef TEST_HELD_ELEMENT
 #pragma schir_scheme
 {
+(export-cpp held_element)
+
 ; // Report a use of a held element of a map after a mut visit that inserts
 ; // into the map.
 ; // HELD: mut_visit_errors.cpp:[[@LINE+16]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::held_element
@@ -246,6 +255,8 @@ struct set_count {
 #ifdef TEST_ASSIGN
 #pragma schir_scheme
 {
+(export-cpp assign_owned)
+
 ; // Report an assign to a variant holder from its own alternative.
 ; // ASSIGN: mut_visit_errors.cpp:[[@LINE+13]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::assign_owned
 ; // ASSIGN: [[@LINE+7]]:{{[0-9]+}}: note: (schir_scheme) invariant mutation of v7 by nbdl.assign #10 is violated after 11 steps
@@ -267,6 +278,8 @@ struct set_count {
 #ifdef TEST_ASSIGN_SRC
 #pragma schir_scheme
 {
+(export-cpp assign_src)
+
 ; // Report a use of a value read from the source of an assign after the
 ; // assign.
 ; // SRC: mut_visit_errors.cpp:[[@LINE+16]]:{{[0-9]+}}: error: (schir_scheme) rule MutVisit does not hold for function: ::foo::assign_src
