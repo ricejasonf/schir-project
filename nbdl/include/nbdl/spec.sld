@@ -157,19 +157,25 @@
     (load-dialect "nbdl")
     (load-dialect "arith")
 
-    ;; Create the symbol name for a top level op.
-    ;; Exported names are qualified with the current C++ namespace
-    ;; so they are distinct from the names exported by other modules.
+    ;; Create the symbol name of a definition of the kind Kind.
+    ;; Return QualName, the name qualified with its C++ namespace, for an
+    ;; exported name so it is distinct from the names exported by other
+    ;; modules.
     ;; TODO We assume a single translation unit. To support multiple
     ;;      translation units, we need to properly handle the external
     ;;      linkage of lowered functions and anonymous namespaces.
-    (define (top-level-name Name)
-      (if (or (assq Name export-cpp-names)
-              (assq Name export-c-names)
-              (assq Name export-c-internal-names)
-              (assq Name export-shader-names))
-        (namespace-prefix Name)
-        Name))
+    (define (%export-sym-name Name QualName Kind)
+      (cond
+        ((null? (%export-kinds Name)) Name)
+        ;; Suffix the name of a match-fn exported to C++ so it is
+        ;; distinct from the name of its wrapper. (see make-match-fn)
+        ((eq? Kind 'match-fn) (string-append QualName ".match_fn"))
+        (else QualName)))
+
+    ;; Return the kinds that Name is exported as. (see exported-as?)
+    (define (%export-kinds Name)
+      (%filter (lambda (Kind) (exported-as? Name Kind))
+               '(cpp c c-internal shader)))
 
     ;; The module of functions to be lowered by nbdl-lower.
     (define lower-module #f)
@@ -214,30 +220,23 @@
           (mark-c-adapter Copy))
         Copy))
 
-    ;; Add Def to the end of Exports or raise an error if its name is
-    ;; already exported.
-    (define (%add-export Exports Def)
-      (define Name (top-level-def-name Def))
-      (when (any (lambda (Export) (eq? (top-level-def-name Export) Name))
-                 Exports)
-        (error-with-loc (top-level-def-loc Def)
-                        "exported name defined more than once: {}" Name))
-      (append Exports (list Def)))
-
-    ;; Get the op of each of Defs (in order of definition) that satisfies
-    ;; Pred.
-    (define (%filter-ops Defs Pred)
-      (let Loop ((Rest Defs) (Result '()))
+    ;; Get each of Xs that satisfies Pred.
+    (define (%filter Pred Xs)
+      (let Loop ((Rest Xs) (Result '()))
         (if (null? Rest)
           (reverse Result)
           (Loop (cdr Rest)
                 (if (Pred (car Rest))
-                  (cons (top-level-def-op (car Rest)) Result)
+                  (cons (car Rest) Result)
                   Result)))))
+
+    ;; Get the op of each of Defs that satisfies Pred.
+    (define (%filter-ops Defs Pred)
+      (map top-level-def-op (%filter Pred Defs)))
 
     ;; Return true if Def defines a func.func.
     (define (%fn-def? Def)
-      (eq? (top-level-def-kind Def) 'fn))
+      (and (memq (top-level-def-kind Def) '(fn match-fn-wrapper)) #t))
 
     ;; Return true if Def defines a nbdl.define_struct or nbdl.define_alias.
     (define (%struct-def? Def)
@@ -274,10 +273,6 @@
       (set! export-c-names '())
       (set! export-c-internal-names '())
       (set! export-shader-names '())
-      (set! export-cpp-defs '())
-      (set! export-c-defs '())
-      (set! export-c-internal-defs '())
-      (set! export-shader-defs '())
       (set! %write-lower-module? #f))
 
     ;; Clear the modules of the lowering stage and exit dialects.
@@ -290,11 +285,11 @@
     ;; Return the module and start a new one (even if finalizing fails.)
     (define (finalize-module)
       (define Module (%main-module))
-      (define Defs (reverse %top-level-defs))
-      (define CppDefs export-cpp-defs)
-      (define CDefs export-c-defs)
-      (define CInternalDefs export-c-internal-defs)
-      (define ShaderDefs export-shader-defs)
+      (define Defs (%used-defs (reverse %top-level-defs)))
+      (define CppDefs (%exported-defs Defs 'cpp))
+      (define CDefs (%exported-defs Defs 'c))
+      (define CInternalDefs (%exported-defs Defs 'c-internal))
+      (define ShaderDefs (%exported-defs Defs 'shader))
       (define WriteLower? %write-lower-module?)
       (define FinalizeShaders #f)
       ;; Return true if Def defines a struct that is not visible to C++.
@@ -303,6 +298,7 @@
       (dynamic-wind
         (lambda () #f)
         (lambda ()
+          (%resolve-exports Defs)
           (set! FinalizeShaders (%begin-shader-backend ShaderDefs))
           (%create-top-level-ops Defs)
           (%check-exports-defined Defs))
@@ -382,12 +378,18 @@
 
     ;; Denote a definition whose op Thunk creates in finalize-module.
     (define-record-type <top-level-def>
-      (%make-top-level-def Loc Kind Name SymName Module Thunk Op)
+      (%make-top-level-def Loc Kind Name QualName SymName TypeName
+                           Module Thunk Op)
       top-level-def?
       (Loc top-level-def-loc)
       (Kind top-level-def-kind)
       (Name top-level-def-name)
-      (SymName top-level-def-sym-name)
+      (QualName %top-level-def-qual-name)
+      ;; Store the symbol name or #f until finalize-module resolves exports.
+      (SymName %top-level-def-sym-name %set-top-level-def-sym-name!)
+      ;; Store the symbol name in the type of a struct that is used before
+      ;; finalize-module or #f.
+      (TypeName %top-level-def-type-name %set-top-level-def-type-name!)
       (Module top-level-def-module)
       (Thunk %top-level-def-thunk)
       (Op %top-level-def-op %set-top-level-def-op!))
@@ -402,42 +404,66 @@
     ;; Track the definitions of the module in reverse order of definition.
     (define %top-level-defs '())
 
-    ;; Queue a definition of the kind Kind ('fn, 'match-fn or 'struct)
-    ;; named Name and return its top-level-def.
+    ;; Get the symbol name of a top-level-def.
+    (define (top-level-def-sym-name Def)
+      (or (%top-level-def-sym-name Def)
+          (%export-sym-name (top-level-def-name Def)
+                            (%top-level-def-qual-name Def)
+                            (top-level-def-kind Def))))
+
+    ;; Queue a definition of the kind Kind ('fn, 'match-fn,
+    ;; 'match-fn-wrapper or 'struct) named Name and return its
+    ;; top-level-def.
     ;; Call Thunk with the symbol name in finalize-module to create the op.
     (define (top-level-op Loc Name Kind Thunk)
       (define Sym (%name->symbol Name))
-      (when %in-top-level-op
+      (when %current-top-level-def
         (error-with-loc Loc "definition must be at the top level"))
-      (%check-exports Loc Sym Kind)
-      (let ((Def (%make-top-level-def Loc Kind Sym
-                                      (%top-level-sym-name Sym Kind)
-                                      (%main-module) Thunk #f)))
-        (unless (eq? Kind 'match-fn)
-          (%add-exports Def))
+      (let ((Def (%make-top-level-def Loc Kind Sym (namespace-prefix Sym)
+                                      #f #f (%main-module) Thunk #f)))
         (set! %top-level-defs (cons Def %top-level-defs))
         Def))
 
-    ;; Create the symbol name of a definition of the kind Kind named Name.
-    (define (%top-level-sym-name Name Kind)
-      (if (eq? Kind 'match-fn)
-        (%match-fn-name Name)
-        (top-level-name Name)))
+    ;; Remove the wrapper of each match-fn that is not exported to C++.
+    (define (%used-defs Defs)
+      (%filter (lambda (Def)
+                 (or (not (eq? (top-level-def-kind Def) 'match-fn-wrapper))
+                     (exported-as? (top-level-def-name Def) 'cpp)))
+               Defs))
 
-    ;; Add Def to the exports of each kind that its name is exported as.
-    (define (%add-exports Def)
-      (define Name (top-level-def-name Def))
-      (cond
-        ((assq Name export-cpp-names)
-         (set! export-cpp-defs (%add-export export-cpp-defs Def)))
-        ((assq Name export-c-names)
-         (set! export-c-defs (%add-export export-c-defs Def)))
-        ((assq Name export-c-internal-names)
-         (set! export-c-internal-defs
-           (%add-export export-c-internal-defs Def))))
-      ;; A function may be exported to a shader in addition to C.
-      (when (assq Name export-shader-names)
-        (set! export-shader-defs (%add-export export-shader-defs Def))))
+    ;; Get each of Defs that is exported as Kind.
+    ;; Leave out a match-fn since only its wrapper is exported.
+    (define (%exported-defs Defs Kind)
+      (%filter (lambda (Def)
+                 (and (not (eq? (top-level-def-kind Def) 'match-fn))
+                      (exported-as? (top-level-def-name Def) Kind)))
+               Defs))
+
+    ;; Check the exports of each of Defs and set its symbol name.
+    (define (%resolve-exports Defs)
+      (define ExportedNames '())
+      (%for-each-error
+        (lambda (Def)
+          (define Name (top-level-def-name Def))
+          (define Loc (top-level-def-loc Def))
+          (define Kind (top-level-def-kind Def))
+          ;; Check a match-fn once.
+          (unless (eq? Kind 'match-fn-wrapper)
+            (%check-exports Loc Name Kind))
+          (unless (or (eq? Kind 'match-fn) (null? (%export-kinds Name)))
+            (when (memq Name ExportedNames)
+              (error-with-loc Loc "exported name defined more than once: {}"
+                              Name))
+            (set! ExportedNames (cons Name ExportedNames)))
+          (let ((SymName (top-level-def-sym-name Def))
+                (TypeName (%top-level-def-type-name Def)))
+            (when (and TypeName (not (equal? TypeName SymName)))
+              (error-with-loc
+                Loc
+                "struct type is used at the top level before its export: {}"
+                Name))
+            (%set-top-level-def-sym-name! Def SymName)))
+        Defs))
 
     ;; Raise an error if Name is exported in conflicting ways or in a way
     ;; that a definition of the kind Kind cannot be.
@@ -464,13 +490,13 @@
         (error-with-loc Loc "match-fn cannot be exported to a shader: {}"
                         Name)))
 
-    ;; Denote that the Thunk of a top level operation is running.
-    (define %in-top-level-op #f)
+    ;; Track the top-level-def whose Thunk is running or #f.
+    (define %current-top-level-def #f)
 
     ;; Create and verify the op of Def via its Thunk.
     (define (%create-top-level-op Def)
       (dynamic-wind
-        (lambda () (set! %in-top-level-op #t))
+        (lambda () (set! %current-top-level-def Def))
         (lambda ()
           (with-module-builder
             (top-level-def-module Def)
@@ -480,7 +506,7 @@
               ;; The verify pass may also raise a more specific error.
               (verify TopLevelOp)
               (%set-top-level-def-op! Def TopLevelOp))))
-        (lambda () (set! %in-top-level-op #f))))
+        (lambda () (set! %current-top-level-def #f))))
 
     ;; Call Proc with each of Xs and raise the last error after all.
     (define (%for-each-error Proc Xs)
@@ -523,14 +549,6 @@
       (if Loc
         (error-with-loc Loc (uncallable-message X) (uncallable-name X))
         (error (uncallable-message X) (uncallable-name X))))
-
-    ;; Create the symbol name for a match-fn.
-    ;; Suffix the name of a match-fn exported to C++ so it is
-    ;; distinct from the name of its wrapper. (see define-match-fn)
-    (define (%match-fn-name Name)
-      (if (assq Name export-cpp-names)
-        (string-append (namespace-prefix Name) ".match_fn")
-        Name))
 
     (define !nbdl.closure (type "!nbdl.closure"))
     (define !nbdl.unit (type "!nbdl.unit"))
@@ -822,10 +840,6 @@
              (%single-expr Store)
              ParentStore)))))
 
-    ;; Return #t if the symbol Name is exported to C++.
-    (define (%export-cpp-name? Name)
-      (and (assq Name export-cpp-names) #t))
-
     ;; Convert a definition name to a symbol.
     (define (%name->symbol Name)
       (cond
@@ -904,13 +918,13 @@
                       (lambda (V) (build-cont KeyLoc V)))))))))
 
     ;; Define a struct named Name and return its named-struct.
+    ;; Call InitParamTypesProc in finalize-module to get the types of the
+    ;; init params.
     ;; Call MembersProc with the self argument and the init params to get
     ;; a list of members (Key Value KeyLoc) where each Key is a member
     ;; name.
-    (define (%make-struct Loc Name InitParamTypes Stable InitFn MembersProc)
-      (define CppVisible (%export-cpp-name? (%name->symbol Name)))
-      (define ParamTypes
-        (map (lambda (T) (%cpp-or-type T Loc)) InitParamTypes))
+    (define (%make-struct Loc Name InitParamTypesProc Stable InitFn
+                          MembersProc)
       (make-named-struct
         (top-level-op
           Loc
@@ -920,8 +934,8 @@
             (%create-define-struct
               Loc
               SymName
-              ParamTypes
-              CppVisible
+              (map (lambda (T) (%cpp-or-type T Loc)) (InitParamTypesProc))
+              (exported-as? (%name->symbol Name) 'cpp)
               Stable
               InitFn
               (lambda (Self . Params)
@@ -929,20 +943,28 @@
                   (lambda (Member)
                     (%struct-member Loc Member))
                   (apply MembersProc Self Params))))))
-        CppVisible
         Stable))
+
+    ;; Create the type of the self argument of a named-struct.
+    (define (%struct-self-type NamedStruct)
+      (nbdl_spec_struct_self_type
+        (named-struct-sym-name NamedStruct)
+        (exported-as? (top-level-def-name (named-struct-def NamedStruct)) 'cpp)
+        (%named-struct-stable NamedStruct)))
 
     ;; Define a struct whose instances may be copied or moved.
     (define (make-struct Loc Name InitParamTypes MembersProc)
       (define Stable #f)
       (define InitFn #f)
-      (%make-struct Loc Name InitParamTypes Stable InitFn MembersProc))
+      (%make-struct Loc Name (lambda () InitParamTypes) Stable InitFn
+                    MembersProc))
 
     ;; Define a struct whose instances are never copied or moved.
     (define (make-stable-struct Loc Name InitParamTypes MembersProc)
       (define Stable #t)
       (define InitFn #f)
-      (%make-struct Loc Name InitParamTypes Stable InitFn MembersProc))
+      (%make-struct Loc Name (lambda () InitParamTypes) Stable InitFn
+                    MembersProc))
 
     ;; Return whether the struct attribute symbols Attrs include stable
     ;; and raise an error for any unknown attribute.
@@ -981,15 +1003,12 @@
                     (and (memq #t (list (%struct-init-hook? KeyN
                                                             InitStoreNN ...)
                                         ...))
-                         (make-fn
+                         (%make-fn
                            (syntax-source-loc Name)
                            (string-append "nbdl_struct_init_"
                                           (symbol->string 'Name))
-                           (list (nbdl_spec_struct_self_type
-                                   (top-level-name 'Name)
-                                   (%export-cpp-name? 'Name)
-                                   Stable))
-                           '()
+                           (lambda () (list (%struct-self-type Name)))
+                           (lambda () '())
                            (lambda (SelfArg)
                              (let* ((Self SelfArg)
                                     (Name (%own-struct-name 'Name)))
@@ -1000,7 +1019,8 @@
              (%make-struct
                (syntax-source-loc Name)
                'Name
-               (list (%cpp-or-type Types (syntax-source-loc Types)) ...)
+               (lambda ()
+                 (list (%cpp-or-type Types (syntax-source-loc Types)) ...))
                Stable
                InitFn
                (lambda (SelfArg Formals ...)
@@ -1032,8 +1052,11 @@
     ;; Define a strong alias named Name of the type Type
     ;; and return its named-struct.
     (define (make-alias Loc Name Type)
-      (define CppVisible (%export-cpp-name? (%name->symbol Name)))
-      (define T (%cpp-or-type Type Loc))
+      (%make-alias Loc Name (lambda () Type)))
+
+    ;; Define a strong alias of the type that TypeProc returns in
+    ;; finalize-module.
+    (define (%make-alias Loc Name TypeProc)
       (define Stable #f)
       (make-named-struct
         (top-level-op
@@ -1041,13 +1064,15 @@
           Name
           'struct
           (lambda (SymName)
+            (define T (%cpp-or-type (TypeProc) Loc))
             (define Attrs
               (append
                 (list (list "sym_name" (string-attr SymName))
                       (list "aliased_type" (type-attr T)))
-                (if CppVisible (list (list "cpp" (unit-attr))) '())))
+                (if (exported-as? (%name->symbol Name) 'cpp)
+                  (list (list "cpp" (unit-attr)))
+                  '())))
             (create-op* "nbdl.define_alias" Loc Attrs '() '() '())))
-        CppVisible
         Stable))
 
     ;; Define a strong alias of a type.
@@ -1055,22 +1080,15 @@
       (syntax-rules ()
         ((define-alias Name Type)
          (define Name
-           (make-alias (syntax-source-loc Name) 'Name Type)))))
+           (%make-alias (syntax-source-loc Name) 'Name (lambda () Type))))))
 
-    ;; Denote the name and !nbdl.struct type of a struct defined via
-    ;; define-struct or define-alias.
+    ;; Denote the name of a struct defined via define-struct or
+    ;; define-alias that is never copied or moved if Stable.
     (define-record-type <named-struct>
-      (%make-named-struct Def Type)
+      (make-named-struct Def Stable)
       named-struct?
       (Def named-struct-def)
-      (Type %named-struct-type))
-
-    ;; Create the named-struct of the top-level-def of a struct that is
-    ;; visible to C++ if Cpp and never copied or moved if Stable.
-    (define (make-named-struct Def Cpp Stable)
-      (%make-named-struct
-        Def
-        (nbdl_spec_struct_type (top-level-def-sym-name Def) Cpp Stable)))
+      (Stable %named-struct-stable))
 
     (define (named-struct-sym-name NamedStruct)
       (top-level-def-sym-name (named-struct-def NamedStruct)))
@@ -1086,8 +1104,9 @@
     ;; Map a named-struct to a !nbdl.struct type.
     ;; Raise errors at Loc unless it is #f.
     (define (named-struct->type NamedStruct Loc)
-      (define SymName (named-struct-sym-name NamedStruct))
-      (define Module (top-level-def-module (named-struct-def NamedStruct)))
+      (define Def (named-struct-def NamedStruct))
+      (define SymName (top-level-def-sym-name Def))
+      (define Module (top-level-def-module Def))
       (define Message "struct is not defined: {}")
       (cond
         ;; Reject a struct that is not in the module.
@@ -1095,7 +1114,13 @@
          (error-with-loc Loc Message SymName))
         ((not (eq? Module main-module))
          (error Message SymName))
-        (else (%named-struct-type NamedStruct))))
+        (else
+         ;; Record the name for %resolve-exports.
+         (unless (%top-level-def-sym-name Def)
+           (%set-top-level-def-type-name! Def SymName))
+         (nbdl_spec_struct_type SymName
+                                (exported-as? (top-level-def-name Def) 'cpp)
+                                (%named-struct-stable NamedStruct)))))
 
     (define (build-struct-name Loc NamedStruct)
       (define Name (named-struct-sym-name NamedStruct))
@@ -1804,9 +1829,9 @@
 
     ;; Define a match-fn named Name and return its named-fn.
     ;; Call BodyProc with ArgCount parameters as unresolved stores.
-    ;; If Name is exported to C++, define a wrapper function with
-    ;; the exported name that visits the match-fn with each raw
-    ;; parameter lifted to a store.
+    ;; Define a wrapper function with the exported name that visits the
+    ;; match-fn with each raw parameter lifted to a store. Remove it in
+    ;; finalize-module unless Name is exported to C++.
     (define (make-match-fn Loc Name ArgCount BodyProc)
       (define MatchFn
         (make-named-fn
@@ -1825,24 +1850,23 @@
                   (list (list (make-list ArgCount (!nbdl.store)) BodyProc))))
               (verify-recursive-visits Op)
               Op))))
-      (when (%export-cpp-name? (%name->symbol Name))
-        (top-level-op
-          Loc
-          Name
-          'fn
-          (lambda (WrapperName)
-            (%create-func
-              Loc
-              WrapperName
-              (make-list ArgCount !nbdl.unknown)
-              '()
-              (lambda Args
-                (visit-aux-aux
-                  matching-results? #f '() Loc
-                  (cons (%single-expr+ Loc MatchFn)
-                        (map (lambda (Arg)
-                               (%single-expr Loc (lift-store-aux Loc Arg)))
-                             Args))))))))
+      (top-level-op
+        Loc
+        Name
+        'match-fn-wrapper
+        (lambda (WrapperName)
+          (%create-func
+            Loc
+            WrapperName
+            (make-list ArgCount !nbdl.unknown)
+            '()
+            (lambda Args
+              (visit-aux-aux
+                matching-results? #f '() Loc
+                (cons (%single-expr+ Loc MatchFn)
+                      (map (lambda (Arg)
+                             (%single-expr Loc (lift-store-aux Loc Arg)))
+                           Args)))))))
       MatchFn)
 
     ;; Define a generic function to receive a matched set of parameters.
@@ -1923,31 +1947,38 @@
         ((%define-fn Name ((Arg : ArgT) ...) (RetT ...) (K ...)
            Body1 BodyN ...)
          (define Name
-           (let ((SymName (top-level-name 'Name)))
-             (make-fn
-               (syntax-source-loc Name)
-               'Name
-               (list (%cpp-or-type ArgT (syntax-source-loc ArgT)) ...)
-               (list (%cpp-or-type RetT (syntax-source-loc RetT)) ...)
-               (lambda (Arg ...)
-                 (let ((K (%return-closure (syntax-source-loc K) SymName))
-                       ...)
-                   Body1 BodyN ...))))))))
+           (%make-fn
+             (syntax-source-loc Name)
+             'Name
+             (lambda ()
+               (list (%cpp-or-type ArgT (syntax-source-loc ArgT)) ...))
+             (lambda ()
+               (list (%cpp-or-type RetT (syntax-source-loc RetT)) ...))
+             (lambda (Arg ...)
+               (let ((K (%return-closure (syntax-source-loc K))) ...)
+                 Body1 BodyN ...)))))))
 
     ;; Define a normal function named Name and return its named-fn.
     ;; Lift string-likes in ArgTypes and ResultTypes to C++ types and
     ;; call BodyProc with the parameters.
     (define (make-fn Loc Name ArgTypes ResultTypes BodyProc)
+      (%make-fn Loc Name (lambda () ArgTypes) (lambda () ResultTypes)
+                BodyProc))
+
+    ;; Define a function like make-fn with the types that ArgTypesProc and
+    ;; ResultTypesProc return in finalize-module.
+    (define (%make-fn Loc Name ArgTypesProc ResultTypesProc BodyProc)
       (define (Lift T) (%cpp-or-type T Loc))
-      (define ArgTs (map Lift ArgTypes))
-      (define ResultTs (map Lift ResultTypes))
       (make-named-fn
         (top-level-op
           Loc
           Name
           'fn
           (lambda (SymName)
-            (%create-func Loc SymName ArgTs ResultTs BodyProc)))))
+            (%create-func Loc SymName
+                          (map Lift (ArgTypesProc))
+                          (map Lift (ResultTypesProc))
+                          BodyProc)))))
 
     ;; Create a func.func named SymName whose body calls BodyProc with its
     ;; parameters of the types ArgTypes.
@@ -2076,8 +2107,9 @@
                      (list (%single-expr Expr1) (%single-expr ExprN) ...)))))
 
     ;; Create a closure as an expr that returns its arguments from the
-    ;; function named SymName.
-    (define (%return-closure Loc SymName)
+    ;; function whose body is running.
+    (define (%return-closure Loc)
+      (define SymName (top-level-def-sym-name %current-top-level-def))
       (%expr Loc
              (lambda (Loc Fn)
                (Fn (result
@@ -2162,12 +2194,6 @@
                         ((shader) export-shader-names)
                         (else (error "unknown export kind: {}" Kind))))
            #t))
-
-    ;; Track the top-level-defs of exported names in order of definition.
-    (define export-cpp-defs '())
-    (define export-c-defs '())
-    (define export-c-internal-defs '())
-    (define export-shader-defs '())
 
     ;; Create an entry of the exported names from a symbol or string Name.
     (define (%export-name Name Loc)

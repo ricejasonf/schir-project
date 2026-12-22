@@ -326,7 +326,33 @@
     ;; Define the func.func of a shader entrypoint whose body calls BodyProc
     ;; with its parameters, and record its entry point when finalize-module
     ;; creates it.
-    (define (%define-shader-entrypoint Loc Name Stage ArgTs RetTs BodyProc)
+    ;; Call ArgTypesProc and ResultTypesProc in finalize-module to get its
+    ;; types.
+    (define (%define-shader-entrypoint Loc Name Stage ArgTypesProc
+                                       ResultTypesProc BodyProc)
+      (top-level-op
+        Loc
+        Name
+        'fn
+        (lambda (SymName)
+          (%check-shader-exports Loc Name)
+          ;; Describe the entry point once the structs it uses exist.
+          (let* ((ModelAndLocalSize (%parse-shader-stage Loc Stage))
+                 (Model (car ModelAndLocalSize))
+                 (LocalSize (cadr ModelAndLocalSize))
+                 (ArgTs (ArgTypesProc))
+                 (RetTs (ResultTypesProc))
+                 (Entry (%shader-entry Loc Name Model LocalSize ArgTs RetTs))
+                 (FuncOp (%create-func Loc SymName
+                                       (map %shader-type ArgTs)
+                                       (map %shader-type RetTs)
+                                       BodyProc)))
+            (set! %shader-entries (cons (cons FuncOp Entry) %shader-entries))
+            FuncOp)))
+      (make-uncallable "shader entrypoint cannot be called: {}" Name))
+
+    ;; Raise an error unless Name is exported to a shader only.
+    (define (%check-shader-exports Loc Name)
       (when (or (exported-as? Name 'cpp)
                 (exported-as? Name 'c)
                 (exported-as? Name 'c-internal))
@@ -334,25 +360,7 @@
           "shader entrypoint cannot be exported to C or C++: {}" Name))
       (unless (exported-as? Name 'shader)
         (error-with-loc Loc
-          "shader entrypoint is not exported via export-shader: {}" Name))
-      (let ()
-        (define ModelAndLocalSize (%parse-shader-stage Loc Stage))
-        (define Model (car ModelAndLocalSize))
-        (define LocalSize (cadr ModelAndLocalSize))
-        (define FuncArgTs (map %shader-type ArgTs))
-        (define FuncRetTs (map %shader-type RetTs))
-        (top-level-op
-          Loc
-          Name
-          'fn
-          (lambda (SymName)
-            ;; Describe the entry point once the structs it uses exist.
-            (define Entry (%shader-entry Loc Name Model LocalSize ArgTs RetTs))
-            (define FuncOp
-              (%create-func Loc SymName FuncArgTs FuncRetTs BodyProc))
-            (set! %shader-entries (cons (cons FuncOp Entry) %shader-entries))
-            FuncOp))
-        (make-uncallable "shader entrypoint cannot be called: {}" Name)))
+          "shader entrypoint is not exported via export-shader: {}" Name)))
 
     ;; Define the entry point of a shader with the same typed syntax as
     ;; define-fn where Stage is "Vertex", "Fragment", or ("Compute" X Y Z).
@@ -367,8 +375,8 @@
              (syntax-source-loc Name)
              'Name
              'Stage
-             (list ArgT ...)
-             (list RetT ...)
+             (lambda () (list ArgT ...))
+             (lambda () (list RetT ...))
              (lambda (Arg ...) Body1 BodyN ...))))))
 
     ;; Track the SPIRV binary exported via export-spirv-binary as (Name Loc)

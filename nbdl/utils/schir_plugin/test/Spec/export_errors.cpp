@@ -4,7 +4,7 @@
 #include <nbdl/spec.hpp>
 
 // Errors are reported at the name of the definition.
-// expected-note@* 24 {{error raised here}}
+// expected-note@* 25 {{error raised here}}
 
 // Finalize before (nbdl spec spirv) registers a shader backend.
 // expected-error@+5 {{export-shader requires a shader backend such as (nbdl spec spirv): shader_without_backend}}
@@ -69,6 +69,7 @@
   (visit Fn Store))
 (define-match-fn defined_twice (Store Fn)
   (visit Fn Store))
+(finalize-module)
 }
 
 // expected-error@+6 {{name cannot be exported to both C++ and C: exported_to_both}}
@@ -79,6 +80,7 @@
 (export-c exported_to_both)
 (define-match-fn exported_to_both (Store Fn)
   (visit Fn Store))
+(finalize-module)
 }
 
 // expected-error@+6 {{internal name cannot also be exported: internal_exported}}
@@ -89,6 +91,7 @@
 (export-c-internal internal_exported)
 (define-match-fn internal_exported (Store Fn)
   (visit Fn Store))
+(finalize-module)
 }
 
 // expected-error@+5 {{match-fn cannot be exported to C: match_fn_exported_to_c}}
@@ -98,6 +101,7 @@
 (export-c match_fn_exported_to_c)
 (define-match-fn match_fn_exported_to_c (Store Fn)
   (visit Fn Store))
+(finalize-module)
 }
 
 // expected-error@+6 {{name cannot be exported to both C++ and a shader: exported_to_cpp_and_shader}}
@@ -108,6 +112,7 @@
 (export-shader exported_to_cpp_and_shader)
 (define-match-fn exported_to_cpp_and_shader (Store Fn)
   (visit Fn Store))
+(finalize-module)
 }
 
 // expected-error@+5 {{match-fn cannot be exported to a shader: match_fn_exported_to_shader}}
@@ -117,6 +122,7 @@
 (export-shader match_fn_exported_to_shader)
 (define-match-fn match_fn_exported_to_shader (Store Fn)
   (visit Fn Store))
+(finalize-module)
 }
 
 // expected-error@+6 {{shader entrypoint cannot be exported to C or C++: entry_exported_to_c}}
@@ -127,6 +133,7 @@
 (export-shader entry_exported_to_c)
 (define-shader-entrypoint entry_exported_to_c "Fragment" () -> ()
   (return))
+(finalize-module)
 }
 
 // expected-error@+4 {{shader entrypoint is not exported via export-shader: entry_not_exported}}
@@ -135,6 +142,7 @@
 (import (nbdl spec) (nbdl spec spirv))
 (define-shader-entrypoint entry_not_exported "Fragment" () -> ()
   (return))
+(finalize-module)
 }
 
 // expected-error@+8 {{shader entrypoint cannot be called: entry_called}}
@@ -156,6 +164,7 @@
 (export-shader entry_unknown_stage)
 (define-shader-entrypoint entry_unknown_stage "Geometry" () -> ()
   (return))
+(finalize-module)
 }
 
 // expected-error@+5 {{compute stage requires a local size: ("Compute" X Y Z)}}
@@ -165,6 +174,7 @@
 (export-shader entry_compute_size)
 (define-shader-entrypoint entry_compute_size "Compute" () -> ()
   (return))
+(finalize-module)
 }
 
 // expected-error@+5 {{shader entrypoint types cannot be !nbdl.unknown: entry_unknown_type}}
@@ -211,6 +221,18 @@
 {
 (import (nbdl spec) (nbdl spec spirv))
 (define Color (shader-global 'builtin "Color" (type "vector<4xf32>")))
+}
+
+// Use the type of a struct too early.
+// expected-error@+4 {{struct type is used at the top level before its export: used_before_export}}
+#pragma schir_scheme
+{
+(import (nbdl spec) (only (schir base) define))
+(define-struct used_before_export ()
+  (member: '.x 'int (init-args: 1)))
+(define T (& used_before_export))
+(export-cpp used_before_export)
+(finalize-module)
 }
 
 // The exported binary remains until the next finalize-module.

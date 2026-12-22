@@ -15,6 +15,7 @@
 ; // Qualify a type that is not a struct.
 (define-fn bad_param ((X : (& 'int))) -> ()
   (return))
+(finalize-module)
 }
 
 // expected-error@+5 {{expecting a !nbdl.struct type}}
@@ -24,6 +25,7 @@
 ; // Qualify a const type that is not a struct.
 (define-fn bad_const_param ((X : (const& "int"))) -> ()
   (return))
+(finalize-module)
 }
 
 // expected-error@+6 {{mlir type parse failed}}
@@ -34,6 +36,7 @@
 ; // Qualify a type that is neither a C++ type nor a struct.
 (define-fn bad_qual ((X : (type "!nbdl.qual<i32, const>"))) -> ()
   (return))
+(finalize-module)
 }
 #endif
 

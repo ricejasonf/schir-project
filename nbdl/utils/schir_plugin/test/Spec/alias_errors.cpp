@@ -12,6 +12,7 @@
 (import (nbdl spec))
 (define-alias raw_alias
   (construct 'int 5))
+(finalize-module)
 }
 
 // expected-note@+8 {{unable to get with a key from an alias that is not visible to C++: named_point}}
