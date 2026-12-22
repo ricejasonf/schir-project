@@ -61,6 +61,14 @@ inline constexpr llvm::StringLiteral NotifyHandlerAttrName =
 inline constexpr llvm::StringLiteral ShaderEntryAttrName =
   "nbdl.shader_entry";
 
+// Mark a definition that its module exports to C++.
+inline constexpr llvm::StringLiteral ExportCppAttrName =
+  "nbdl.export_cpp";
+
+// Mark a definition that its module exports to C.
+inline constexpr llvm::StringLiteral ExportCAttrName =
+  "nbdl.export_c";
+
 // Get the C linkage name of the adapter for a function lowered to LLVM
 // given its symbol name.
 // Each name component is prefixed with its length.

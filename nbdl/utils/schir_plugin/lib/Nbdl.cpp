@@ -772,6 +772,23 @@ void nbdl_spec_notify_handlers(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateList(Handlers));
 }
 
+// Get the list of the external functions in a module that are exported to
+// C by another module in order.
+// (external-c-fns module)
+void nbdl_spec_external_c_fns(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() != 1)
+    return C.RaiseError("invalid arity");
+  auto Module = dyn_cast_or_null<mlir::ModuleOp>(
+      dyn_cast<mlir::Operation>(Args.front()));
+  if (!Module)
+    return C.RaiseError("expecting builtin.module: {}", Args.front());
+  llvm::SmallVector<schir::Value, 4> Fns;
+  for (auto Fn : Module.getOps<mlir::func::FuncOp>())
+    if (Fn.isExternal() && Fn->hasAttr(nbdl_spec::ExportCAttrName))
+      Fns.push_back(schir::Value(Fn.getOperation()));
+  C.Cont(C.CreateList(Fns));
+}
+
 // Get the list of the init functions of the C++-visible structs in a
 // module in order.
 // (struct-init-fns module)

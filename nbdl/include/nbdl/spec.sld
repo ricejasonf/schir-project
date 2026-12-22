@@ -20,6 +20,8 @@
       (load-builtin "nbdl_spec_declare_cpp"))
     (define notify-handlers
       (load-builtin "nbdl_spec_notify_handlers"))
+    (define external-c-fns
+      (load-builtin "nbdl_spec_external_c_fns"))
     (define struct-init-fns
       (load-builtin "nbdl_spec_struct_init_fns"))
     (define define-llvm-wrapper
@@ -335,6 +337,7 @@
       (for-each add-to-lower-module (%filter-ops CInternalDefs %fn-def?))
       (for-each add-to-lower-module (%filter-ops ShaderDefs %fn-def?))
       (when lower-module
+        (for-each add-to-lower-module (external-c-fns Module))
         (%copy-struct-ops (%filter-ops Defs Lowerable?))
         (apply run-passes lower-module "nbdl-lower" %lowering-passes)
         (when WriteLower?
@@ -348,6 +351,7 @@
       (when FinalizeShaders
         (FinalizeShaders Module (%filter-ops ShaderDefs %fn-def?)))
       (when llvm-module
+        (for-each (lambda (Op) (lower-to-llvm Op #f)) (external-c-fns Module))
         (run-passes llvm-module "nbdl-to-llvm" "nbdl-c-adapter")
         (inject-module llvm-module))
       (%reset-lower-modules)

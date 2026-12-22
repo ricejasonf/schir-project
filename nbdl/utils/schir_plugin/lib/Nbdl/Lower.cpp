@@ -241,6 +241,29 @@ llvm::LogicalResult convertFunctionSignatures(mlir::ModuleOp M,
   return llvm::success();
 }
 
+// Check that the functions in M call only functions in M where ExportedTo
+// says in the error what a function must be exported to.
+llvm::LogicalResult checkCallees(mlir::ModuleOp M,
+                                 llvm::StringRef ExportedTo) {
+  bool HasError = false;
+  auto Check = [&](mlir::Operation* Op, mlir::StringAttr Name) {
+    if (M.lookupSymbol(Name))
+      return;
+    Op->emitError("cannot visit a function that is not exported to ")
+      << ExportedTo << ": " << Name.getValue();
+    HasError = true;
+  };
+  for (func::FuncOp F : M.getOps<func::FuncOp>())
+    F.walk([&](mlir::Operation* Op) {
+      if (auto Call = dyn_cast<func::CallOp>(Op))
+        Check(Op, Call.getCalleeAttr().getAttr());
+      else if (auto Visit = dyn_cast<nbdl_spec::VisitOp>(Op))
+        if (nbdl_spec::FuncNameOp FN = nbdl_spec::getFuncName(Visit.getFn()))
+          Check(Op, FN.getNameAttr().getAttr());
+    });
+  return llvm::failure(HasError);
+}
+
 // Replace a construct of a struct with the tuple_pack of its members
 // as constructed from the arguments by the body of its definition.
 struct ExpandStructConstruct
@@ -1036,7 +1059,8 @@ public:
 
     ::TypeConverter TC(M);
     if (llvm::failed(convertFunctionSignatures(M, TC)) ||
-        llvm::failed(expandStructConstructs(M)))
+        llvm::failed(expandStructConstructs(M)) ||
+        llvm::failed(checkCallees(M, "C or a shader")))
       return signalPassFailure();
     ::ConversionTarget Target(*Ctx, TC);
     mlir::RewritePatternSet PS(Ctx);
@@ -1566,6 +1590,8 @@ public:
 
   void runOnOperation() override {
     mlir::ModuleOp M = getOperation();
+    if (llvm::failed(checkCallees(M, "a shader")))
+      return signalPassFailure();
     spirv::TargetEnvAttr TEA = getVulkanTargetEnv();
     M->setAttr(spirv::getTargetEnvAttrName(), TEA);
 
