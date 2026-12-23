@@ -1299,23 +1299,29 @@ static llvm::StringRef getPrebuiltModuleName(Context& C, Value Arg) {
   return Name;
 }
 
-// Add a detached module to the top module and write its prebuilt file.
+// Save the prebuilt file of a module from the top module
+// adding to the top module first if the module is given.
+// (save-prebuilt-module MangledName)
 // (save-prebuilt-module MangledName Module)
 void save_prebuilt_module(Context& C, ValueRefs Args) {
-  if (Args.size() != 2)
+  if (Args.size() != 1 && Args.size() != 2)
     return C.RaiseError("invalid arity");
   llvm::StringRef Name = getPrebuiltModuleName(C, Args[0]);
   if (Name.empty())
     return;
-  auto M = dyn_cast_or_null<mlir::ModuleOp>(
-      dyn_cast<mlir::Operation>(Args[1]));
-  if (!M || M->getBlock())
-    return C.RaiseError("expecting detached module: {}", Args[1]);
   auto TopOp = cast<mlir::ModuleOp>(C.getModuleOp());
-  if (TopOp.lookupSymbol(Name))
-    return C.RaiseError("module is already defined: {}", Args[0]);
-  M.setSymName(Name);
-  TopOp.push_back(M);
+  if (Args.size() == 2) {
+    auto M = dyn_cast_or_null<mlir::ModuleOp>(
+        dyn_cast<mlir::Operation>(Args[1]));
+    if (!M || M->getBlock())
+      return C.RaiseError("expecting detached module: {}", Args[1]);
+    if (TopOp.lookupSymbol(Name))
+      return C.RaiseError("module is already defined: {}", Args[0]);
+    M.setSymName(Name);
+    TopOp.push_back(M);
+  } else if (!isa_and_nonnull<mlir::ModuleOp>(TopOp.lookupSymbol(Name))) {
+    return C.RaiseError("module is not defined: {}", Args[0]);
+  }
   if (!C.WritePrebuiltModule(Name, /*SourcePath=*/""))
     C.Cont();
 }
