@@ -41,6 +41,12 @@ nbdl_spec::StructType getRootStructType(mlir::Value Store) {
   return {};
 }
 
+// Return true if another library defines the struct type T.
+bool isImportedStruct(mlir::Operation* From, nbdl_spec::StructType T) {
+  nbdl_spec::StructLike Def = nbdl_spec::lookupStructLike(From, T);
+  return Def && Def->hasAttr(nbdl_spec::ImportedAttrName);
+}
+
 // Get the function type of the notify handler of a root and a message type.
 mlir::FunctionType getNotifyHandlerType(nbdl_spec::StructType RootT,
                                         mlir::Type MessageT) {
@@ -163,6 +169,13 @@ mlir::FailureOr<ListenTarget> resolveListenTarget(nbdl_spec::ListenOp Op,
                    "known type");
     return mlir::failure();
   }
+  if (isImportedStruct(Op, RootT)) {
+    Reason = "root is defined by another library";
+    if (Diagnose)
+      Op.emitError("cannot listen on a struct that another library defines: ")
+        << RootT.getName().getValue();
+    return mlir::failure();
+  }
   auto HandlerT =
     dyn_cast<nbdl_spec::FuncNameType>(Op.getHandler().getType());
   if (!HandlerT) {
@@ -264,6 +277,9 @@ struct ResolveNotify : mlir::OpRewritePattern<nbdl_spec::NotifyOp> {
     nbdl_spec::StructType RootT = getRootStructType(Op.getSubject());
     if (!RootT)
       return Rewriter.notifyMatchFailure(Op, "root is not a single struct");
+    if (isImportedStruct(Op, RootT))
+      return Rewriter.notifyMatchFailure(
+          Op, "root is defined by another library");
 
     mlir::func::FuncOp Handler =
       getOrCreateNotifyHandler(Op, RootT, MessageT, Rewriter);
@@ -292,11 +308,15 @@ void diagnoseListen(nbdl_spec::ListenOp Op) {
 
 // Report why the flatten pass did not resolve a notify.
 void diagnoseNotify(nbdl_spec::NotifyOp Op) {
+  nbdl_spec::StructType RootT = getRootStructType(Op.getSubject());
   if (!getMessageType(Op.getMessage()))
     Op.emitError("expecting a message of a single known type to notify");
-  else if (!getRootStructType(Op.getSubject()))
+  else if (!RootT)
     Op.emitError("the root of a notify must be a struct of a single "
                  "known type");
+  else if (isImportedStruct(Op, RootT))
+    Op.emitError("cannot notify a struct that another library defines: ")
+      << RootT.getName().getValue();
   else
     Op.emitError("unable to resolve notify");
 }

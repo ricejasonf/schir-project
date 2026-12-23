@@ -31,6 +31,8 @@
       (load-builtin "nbdl_spec_import_library_ops"))
     (define create-library-module
       (load-builtin "nbdl_spec_create_library_module"))
+    (define struct-ops
+      (load-builtin "nbdl_spec_struct_ops"))
     (define struct-init-fns
       (load-builtin "nbdl_spec_struct_init_fns"))
     (define define-llvm-wrapper
@@ -65,6 +67,8 @@
       (load-builtin "nbdl_spec_struct_type"))
     (define nbdl_spec_qual_type
       (load-builtin "nbdl_spec_qual_type"))
+    (define nbdl_spec_struct_def_type
+      (load-builtin "nbdl_spec_struct_def_type"))
     (define nbdl_spec_struct_self_type
       (load-builtin "nbdl_spec_struct_self_type"))
     (define nbdl_spec_struct_member_types
@@ -325,9 +329,6 @@
       (define ShaderDefs (%exported-defs Defs 'shader))
       (define WriteLower? %write-lower-module?)
       (define FinalizeShaders #f)
-      ;; Return true if Def defines a struct that is not visible to C++.
-      (define (Lowerable? Def)
-        (and (%struct-def? Def) (not (memq Def CppDefs))))
       (dynamic-wind
         (lambda () #f)
         (lambda ()
@@ -372,7 +373,7 @@
       (for-each add-to-lower-module (%filter-ops ShaderDefs %fn-def?))
       (when lower-module
         (for-each add-to-lower-module (external-fns Module "nbdl.export_c"))
-        (%copy-struct-ops (%filter-ops Defs Lowerable?))
+        (%copy-struct-ops (struct-ops Module #f))
         (apply run-passes lower-module "nbdl-lower" %lowering-passes)
         (when WriteLower?
           (write lower-module)
@@ -715,6 +716,7 @@
          (%check-library-use Loc (named-fn-def Expr))
          (Fn (build-func-name Expr)))
         ((named-struct? Expr)
+         (%check-library-use Loc (named-struct-def Expr))
          (Fn (build-struct-name Loc Expr)))
         ((uncallable? Expr) (%uncallable-error Loc Expr))
         ((discarded-loc Expr)
@@ -926,6 +928,21 @@
                 BodyProc)))
       (create-op* "nbdl.define_struct" Loc Attrs '() '() Regions))
 
+    ;; Define the init function of the struct StructName and return its
+    ;; named-fn.
+    ;; Call SelfTypeProc in finalize-module to get the type of its parameter.
+    (define (%make-struct-init-fn Loc StructName SelfTypeProc BodyProc)
+      (make-named-fn
+        (top-level-op
+          Loc
+          (string-append "nbdl_struct_init_" (symbol->string StructName))
+          'fn
+          (lambda (SymName)
+            (apply %create-func Loc SymName (list (SelfTypeProc)) '() BodyProc
+                   (if (exported-as? StructName 'cpp)
+                     (%library-export-attrs StructName)
+                     '()))))))
+
     ;; Return whether the member Key has an init-store hook and raise an
     ;; error if it has more than one.
     (define-syntax %struct-init-hook?
@@ -1060,12 +1077,10 @@
                     (and (memq #t (list (%struct-init-hook? KeyN
                                                             InitStoreNN ...)
                                         ...))
-                         (%make-fn
+                         (%make-struct-init-fn
                            (syntax-source-loc Name)
-                           (string-append "nbdl_struct_init_"
-                                          (symbol->string 'Name))
-                           (lambda () (list (%struct-self-type Name)))
-                           (lambda () '())
+                           'Name
+                           (lambda () (%struct-self-type Name))
                            (lambda (SelfArg)
                              (let* ((Self SelfArg)
                                     (Name (%own-struct-name 'Name)))
@@ -1164,8 +1179,13 @@
       (define Def (named-struct-def NamedStruct))
       (define SymName (top-level-def-sym-name Def))
       (define Module (top-level-def-module Def))
+      (define Library (%top-level-def-library Def))
       (define Message "struct is not defined: {}")
       (cond
+        ((not (eq? Library %library))
+         (%check-library-use (or Loc (current-source-loc)) Def)
+         (nbdl_spec_struct_def_type
+           (module-lookup (%library-op Library) SymName)))
         ;; Reject a struct that is not in the module.
         ((and (not (eq? Module main-module)) Loc)
          (error-with-loc Loc Message SymName))
@@ -2341,7 +2361,7 @@
     ;; Store the libraries that were built or loaded.
     (define %libraries '())
 
-    ;; Store the loaded libraries whose functions are not declared in C++.
+    ;; Store the loaded libraries that are not declared in C++.
     (define %undeclared-libraries '())
 
     ;; Return a library that exports Name or #f.
@@ -2484,7 +2504,8 @@
       (WriteCpp "}")
       (flush-tokens))
 
-    ;; Declare the functions of each loaded library in C++ once.
+    ;; Define the structs and declare the functions of each loaded library
+    ;; in C++ once.
     (define (%declare-libraries)
       (define Libraries (reverse %undeclared-libraries))
       (set! %undeclared-libraries '())
@@ -2493,6 +2514,8 @@
           (define Op (%library-op Library))
           (%with-library-namespace Library
             (lambda ()
+              (for-each (emit-cpp Op declare-cpp) (struct-ops Op #t))
+              (for-each (emit-cpp Op translate-cpp) (struct-ops Op #t))
               (for-each (emit-cpp Op declare-cpp)
                         (external-fns Op "nbdl.export_cpp"))
               (for-each (emit-cpp Op define-llvm-wrapper)

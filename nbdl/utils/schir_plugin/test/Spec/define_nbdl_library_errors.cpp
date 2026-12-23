@@ -81,6 +81,20 @@ namespace foo {
       (return 5))))
 }
 
+// Reject an exported struct whose init function cannot be linked to.
+// expected-error@+8 {{init function of library struct is not exported}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(define-nbdl-library (error init-store)
+  (import (nbdl spec))
+  (export s)
+  (begin
+    (define-struct s ()
+      (member: '.x 'int (init-args: 0)
+               (init-store: (lambda (Self Ctx) (noop Self)))))))
+}
+
 // Reject a second namespace.
 // expected-error@+6 {{library has more than one namespace}}
 #pragma schir_scheme

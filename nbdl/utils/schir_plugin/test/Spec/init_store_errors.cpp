@@ -32,7 +32,7 @@ namespace foo {
 
 // Lower a struct with a hook.
 // expected-error@* {{mlir pass pipeline failed}}
-// expected-note@+13 {{struct that uses its self argument is not lowerable: @hook_s}}
+// expected-note@+13 {{struct with init function cannot be lowered: @hook_s}}
 #pragma schir_scheme
 {
 (import (nbdl spec)

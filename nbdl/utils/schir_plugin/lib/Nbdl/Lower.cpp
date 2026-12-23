@@ -295,7 +295,10 @@ struct ExpandStructConstruct
     auto Def = llvm::dyn_cast_or_null<nbdl_spec::DefineStructOp>(StructDef);
     if (!Def || Def.isExternal())
       return emitError(Op, "struct is not defined: ") << DefT.getName();
-    if (!Def.getSelf().use_empty() || Def.getInitFn())
+    if (Def.getInitFn())
+      return emitError(Op, "struct with init function cannot be lowered: ")
+        << DefT.getName();
+    if (!Def.getSelf().use_empty())
       return emitError(Op, "struct that uses its self argument is not "
                            "lowerable: ") << DefT.getName();
     if (Def.getParams().size() != Op.getArgs().size())

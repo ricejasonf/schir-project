@@ -222,6 +222,12 @@ protected:
     return (Back.empty()) ? Front : Back;
   }
 
+  // Write inline unless other translation units link to the function.
+  void WriteInline(FuncOp Op) {
+    if (!Op->hasAttr(nbdl_spec::ExportCppAttrName))
+      OS << "inline ";
+  }
+
   void WriteExpr(mlir::Value V, bool IsFwd = false) {
     if (StripStoreCasts(V) != V) {
       WriteExpr(StripStoreCasts(V), IsFwd);
@@ -1020,12 +1026,6 @@ private:
     OS << "}";
   }
 
-  // Write inline unless other translation units link to the function.
-  void WriteInline(FuncOp Op) {
-    if (!Op->hasAttr(nbdl_spec::ExportCppAttrName))
-      OS << "inline ";
-  }
-
   // Declare a normal function.
   //  inline R name(T...);
   void WriteNormalFuncDecl(FuncOp Op, llvm::StringRef Name) {
@@ -1115,7 +1115,7 @@ public:
   using NbdlSpecWriter::NbdlSpecWriter;
 
   // Forward declare a struct or alias and mark an incomplete one, or one
-  // with an init function, with DelayedDefAttrName.
+  // whose init function is not external, with DelayedDefAttrName.
   void DeclareStructLike(StructLike Op) {
     auto StructDef = dyn_cast<DefineStructOp>(Op.getOperation());
     if (StructDef && StructDef.isExternal())
@@ -1126,7 +1126,8 @@ public:
     OS << ClassKey << ' '
        << DropNamespacePrefix(mlir::SymbolTable::getSymbolName(Op)) << ";\n";
     Flush();
-    if (!Op.isComplete() || (StructDef && StructDef.getInitFn()))
+    FuncOp InitFn = StructDef ? lookupInitFn(StructDef) : FuncOp();
+    if (!Op.isComplete() || (InitFn && !InitFn.isExternal()))
       Op->setAttr(DelayedDefAttrName,
                   mlir::UnitAttr::get(Op.getContext()));
   }
@@ -1139,6 +1140,13 @@ public:
   }
 
 private:
+  // Look up the init function of a struct or return null if it has none.
+  static FuncOp lookupInitFn(DefineStructOp Op) {
+    std::optional<llvm::StringRef> Name = Op.getInitFn();
+    auto M = Op->getParentOfType<mlir::ModuleOp>();
+    return Name && M ? M.lookupSymbol<FuncOp>(*Name) : FuncOp();
+  }
+
   void VisitDefineStruct(DefineStructOp Op) {
     // Skip externally defined structs.
     if (Op.isExternal())
@@ -1182,9 +1190,11 @@ private:
 
   void CreateClass(DefineStructOp Op) {
     llvm::StringRef Name = DropNamespacePrefix(Op.getSymName());
-    if (std::optional<llvm::StringRef> InitFn = Op.getInitFn())
-      OS << "inline void " << DropNamespacePrefix(*InitFn) << '(' << Name
+    if (FuncOp InitFn = lookupInitFn(Op)) {
+      WriteInline(InitFn);
+      OS << "void " << DropNamespacePrefix(InitFn.getSymName()) << '(' << Name
          << "&);\n";
+    }
     OS << "class " << Name << " {\n";
     OS << "public:\n";
     WriteMemberDecls(Op);

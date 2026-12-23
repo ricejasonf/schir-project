@@ -620,6 +620,19 @@ void nbdl_spec_struct_type(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateAny<mlir::Type>(StructT));
 }
 
+// Get the !nbdl.struct type that a nbdl.define_struct or nbdl.define_alias
+// defines.
+// (struct-def-type op)
+void nbdl_spec_struct_def_type(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() != 1)
+    return C.RaiseError("invalid arity");
+  auto Def = dyn_cast_or_null<nbdl_spec::StructLike>(
+      dyn_cast<mlir::Operation>(Args.front()));
+  if (!Def)
+    return C.RaiseError("expecting a struct definition: {}", Args.front());
+  C.Cont(C.CreateAny<mlir::Type>(Def.getStructType()));
+}
+
 // Create the type of the self argument of a nbdl.define_struct from its
 // symbol name and its cpp and stable flags.
 // (struct-self-type sym-name cpp stable)
@@ -793,8 +806,29 @@ void nbdl_spec_external_fns(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateList(Fns));
 }
 
-// Copy each definition that a module refers to, directly or via another
-// copy, from the first of the library modules that has it.
+// Get the list of the struct and alias definitions in a module that are
+// visible to C++, or of those that are not, in order.
+// (struct-ops module visible-to-cpp)
+void nbdl_spec_struct_ops(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() != 2)
+    return C.RaiseError("invalid arity");
+  auto Module = dyn_cast_or_null<mlir::ModuleOp>(
+      dyn_cast<mlir::Operation>(Args[0]));
+  if (!Module)
+    return C.RaiseError("expecting builtin.module: {}", Args[0]);
+  if (!isa<schir::Bool>(Args[1]))
+    return C.RaiseError("expecting a boolean: {}", Args[1]);
+  bool VisibleToCpp = cast<schir::Bool>(Args[1]);
+  llvm::SmallVector<schir::Value, 4> Defs;
+  for (auto Def : Module.getOps<nbdl_spec::StructLike>())
+    if (Def.getCpp() == VisibleToCpp)
+      Defs.push_back(schir::Value(Def.getOperation()));
+  C.Cont(C.CreateList(Defs));
+}
+
+// Copy each struct that is visible to C++ from the library modules, and each
+// definition that a module refers to, directly or via another copy, from
+// the first of the library modules that has it.
 // (import-library-ops module library ...)
 void nbdl_spec_import_library_ops(schir::Context& C,
                                   schir::ValueRefs Args) {
@@ -812,28 +846,43 @@ void nbdl_spec_import_library_ops(schir::Context& C,
   llvm::ArrayRef<mlir::ModuleOp> Libraries =
     llvm::ArrayRef(Modules).drop_front();
 
-  // Visit each copy that the loop adds to the end too.
   mlir::SymbolTable Symbols(Module);
-  for (mlir::Operation& Op : *Module.getBody()) {
-    auto Uses = mlir::SymbolTable::getSymbolUses(&Op);
-    if (!Uses)
-      continue;
-    for (mlir::SymbolTable::SymbolUse const& Use : *Uses) {
-      mlir::StringAttr Name = Use.getSymbolRef().getRootReference();
-      if (Symbols.lookup(Name))
-        continue;
-      mlir::Operation* Def = nullptr;
-      for (mlir::ModuleOp Library : Libraries)
-        if ((Def = Library.lookupSymbol(Name)))
-          break;
-      if (!Def)
-        continue;
-      mlir::Operation* Copy = Def->clone();
-      Copy->setAttr(nbdl_spec::ImportedAttrName,
-                    mlir::UnitAttr::get(Copy->getContext()));
-      Symbols.insert(Copy, Module.getBody()->end());
-    }
-  }
+  auto Import = [&](mlir::StringAttr Name) {
+    if (Symbols.lookup(Name))
+      return;
+    mlir::Operation* Def = nullptr;
+    for (mlir::ModuleOp Library : Libraries)
+      if ((Def = Library.lookupSymbol(Name)))
+        break;
+    if (!Def)
+      return;
+    mlir::Operation* Copy = Def->clone();
+    Copy->setAttr(nbdl_spec::ImportedAttrName,
+                  mlir::UnitAttr::get(Copy->getContext()));
+    Symbols.insert(Copy, Module.getBody()->end());
+  };
+
+  // Allow a C++ typename to refer to any struct.
+  for (mlir::ModuleOp Library : Libraries)
+    for (auto Def : Library.getOps<nbdl_spec::StructLike>())
+      if (Def.getCpp())
+        Import(mlir::SymbolTable::getSymbolName(Def));
+
+  // Find the symbols in attributes and in types.
+  mlir::AttrTypeWalker Walker;
+  Walker.addWalk([&](mlir::SymbolRefAttr Ref) {
+    Import(Ref.getRootReference());
+  });
+  // Visit each copy that the loop adds to the end too.
+  for (mlir::Operation& Op : *Module.getBody())
+    Op.walk([&](mlir::Operation* Nested) {
+      Walker.walk(Nested->getAttrDictionary());
+      for (mlir::Type T : Nested->getResultTypes())
+        Walker.walk(T);
+      for (mlir::Region& R : Nested->getRegions())
+        for (mlir::BlockArgument Arg : R.getArguments())
+          Walker.walk(Arg.getType());
+    });
   C.Cont();
 }
 
@@ -841,7 +890,7 @@ void nbdl_spec_import_library_ops(schir::Context& C,
 // units need where Exports are the exported ops.
 // Copy each function that is exported to C++ or C as an external function,
 // leave out the other functions and the imported definitions, and copy
-// everything else.
+// everything else with the structs in the order of their C++ definitions.
 // (create-library-module module exports)
 void nbdl_spec_create_library_module(schir::Context& C,
                                      schir::ValueRefs Args) {
@@ -857,14 +906,17 @@ void nbdl_spec_create_library_module(schir::Context& C,
            Fn->hasAttr(nbdl_spec::ExportCAttrName);
   };
 
-  // Raise an error at the location of User if Def is a function that other
-  // translation units cannot link to.
+  // Raise an error at the location of User if Def is a function, or a struct
+  // with an init function, that other translation units cannot link to.
   auto CheckError = [&](mlir::Operation* Def, mlir::Operation* User) {
-    auto Fn = dyn_cast<mlir::func::FuncOp>(Def);
-    if (!Fn)
-      return false;
     llvm::StringRef Message;
-    if (!IsExternallyVisible(Fn))
+    auto Struct = dyn_cast<nbdl_spec::DefineStructOp>(Def);
+    auto Fn = dyn_cast<mlir::func::FuncOp>(Def);
+    if (Struct && Struct.getInitFn() && !Struct.getCpp())
+      Message = "init function of library struct is not exported: {}";
+    else if (!Fn)
+      return false;
+    else if (!IsExternallyVisible(Fn))
       Message = "library function is not exported to C++ or C: {}";
     else if (llvm::any_of(Fn.getArgumentTypes(), [](mlir::Type T) {
                return schir_common::isPlaceholder(T);
@@ -873,7 +925,8 @@ void nbdl_spec_create_library_module(schir::Context& C,
     else
       return false;
     C.setLoc(schir::Value::getSourceLocation(User));
-    C.RaiseError(Message, schir::Value(C.CreateString(Fn.getSymName())));
+    C.RaiseError(Message, schir::Value(C.CreateString(
+        mlir::SymbolTable::getSymbolName(Def).getValue())));
     return true;
   };
 
@@ -908,11 +961,14 @@ void nbdl_spec_create_library_module(schir::Context& C,
 
   auto Result = mlir::OwningOpRef<mlir::ModuleOp>(
       mlir::ModuleOp::create(Module.getLoc()));
+  llvm::SmallVector<mlir::Operation*, 4> DelayedDefs;
   for (mlir::Operation& Op : *Module.getBody()) {
     if (Op.hasAttr(nbdl_spec::ImportedAttrName))
       continue;
     auto Fn = dyn_cast<mlir::func::FuncOp>(Op);
-    if (!Fn) {
+    if (Op.hasAttr(nbdl_spec::DelayedDefAttrName)) {
+      DelayedDefs.push_back(&Op);
+    } else if (!Fn) {
       Result->push_back(Op.clone());
     } else if (IsExternallyVisible(Fn)) {
       auto Decl = cast<mlir::func::FuncOp>(Fn->cloneWithoutRegions());
@@ -920,11 +976,16 @@ void nbdl_spec_create_library_module(schir::Context& C,
       Result->push_back(Decl);
     }
   }
+  for (mlir::Operation* Op : DelayedDefs) {
+    mlir::Operation* Copy = Op->clone();
+    Copy->removeAttr(nbdl_spec::DelayedDefAttrName);
+    Result->push_back(Copy);
+  }
   C.Cont(schir::Value(Result.release().getOperation()));
 }
 
-// Get the list of the init functions of the C++-visible structs in a
-// module in order.
+// Get the list of the init functions of the C++-visible structs that a
+// module defines in order.
 // (struct-init-fns module)
 void nbdl_spec_struct_init_fns(schir::Context& C, schir::ValueRefs Args) {
   if (Args.size() != 1)
@@ -936,7 +997,8 @@ void nbdl_spec_struct_init_fns(schir::Context& C, schir::ValueRefs Args) {
   llvm::SmallVector<schir::Value, 4> Fns;
   for (auto Def : Module.getOps<nbdl_spec::DefineStructOp>()) {
     std::optional<llvm::StringRef> InitFn = Def.getInitFn();
-    if (!Def.getCpp() || !InitFn)
+    if (!Def.getCpp() || !InitFn ||
+        Def->hasAttr(nbdl_spec::ImportedAttrName))
       continue;
     auto Fn = Module.lookupSymbol<mlir::func::FuncOp>(*InitFn);
     if (!Fn)
