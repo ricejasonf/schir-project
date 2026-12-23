@@ -8,6 +8,7 @@
 #include <schir/MlirHelper.h>
 #include <schir/SchirClang.h>
 #include <llvm/ADT/STLExtras.h>
+#include <llvm/ADT/SetVector.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/Casting.h>
 #include <llvm/Support/raw_ostream.h>
@@ -787,6 +788,89 @@ void nbdl_spec_external_c_fns(schir::Context& C, schir::ValueRefs Args) {
     if (Fn.isExternal() && Fn->hasAttr(nbdl_spec::ExportCAttrName))
       Fns.push_back(schir::Value(Fn.getOperation()));
   C.Cont(C.CreateList(Fns));
+}
+
+// Create a module of the definitions in a module that other translation
+// units need where Exports are the exported ops.
+// Copy each function that is exported to C++ or C as an external function,
+// leave out the other functions, and copy everything else.
+// (create-library-module module exports)
+void nbdl_spec_create_library_module(schir::Context& C,
+                                     schir::ValueRefs Args) {
+  if (Args.size() != 2)
+    return C.RaiseError("invalid arity");
+  auto Module = dyn_cast_or_null<mlir::ModuleOp>(
+      dyn_cast<mlir::Operation>(Args[0]));
+  if (!Module)
+    return C.RaiseError("expecting builtin.module: {}", Args[0]);
+
+  auto IsExternallyVisible = [](mlir::func::FuncOp Fn) {
+    return Fn->hasAttr(nbdl_spec::ExportCppAttrName) ||
+           Fn->hasAttr(nbdl_spec::ExportCAttrName);
+  };
+
+  // Raise an error at the location of User if Def is a function that other
+  // translation units cannot link to.
+  auto CheckError = [&](mlir::Operation* Def, mlir::Operation* User) {
+    auto Fn = dyn_cast<mlir::func::FuncOp>(Def);
+    if (!Fn)
+      return false;
+    llvm::StringRef Message;
+    if (!IsExternallyVisible(Fn))
+      Message = "library function is not exported to C++ or C: {}";
+    else if (llvm::any_of(Fn.getArgumentTypes(), [](mlir::Type T) {
+               return schir_common::isPlaceholder(T);
+             }))
+      Message = "library function must have known parameter types: {}";
+    else
+      return false;
+    C.setLoc(schir::Value::getSourceLocation(User));
+    C.RaiseError(Message, schir::Value(C.CreateString(Fn.getSymName())));
+    return true;
+  };
+
+  // Check the exported ops and everything that they refer to.
+  llvm::SetVector<mlir::Operation*> Worklist;
+  schir::Value Exports = Args[1];
+  while (auto* P = dyn_cast<schir::Pair>(Exports)) {
+    auto* Op = dyn_cast<mlir::Operation>(P->Car);
+    if (!Op)
+      return C.RaiseError("expecting mlir.operation: {}", P->Car);
+    if (CheckError(Op, Op))
+      return;
+    Worklist.insert(Op);
+    Exports = P->Cdr;
+  }
+  for (unsigned I = 0; I < Worklist.size(); ++I) {
+    // Leave out the body of a function since it is not copied.
+    if (isa<mlir::func::FuncOp>(Worklist[I]))
+      continue;
+    auto Uses = mlir::SymbolTable::getSymbolUses(Worklist[I]);
+    if (!Uses)
+      continue;
+    for (mlir::SymbolTable::SymbolUse const& Use : *Uses) {
+      mlir::Operation* Def = Module.lookupSymbol(Use.getSymbolRef());
+      if (!Def)
+        continue;
+      if (CheckError(Def, Use.getUser()))
+        return;
+      Worklist.insert(Def);
+    }
+  }
+
+  auto Result = mlir::OwningOpRef<mlir::ModuleOp>(
+      mlir::ModuleOp::create(Module.getLoc()));
+  for (mlir::Operation& Op : *Module.getBody()) {
+    auto Fn = dyn_cast<mlir::func::FuncOp>(Op);
+    if (!Fn) {
+      Result->push_back(Op.clone());
+    } else if (IsExternallyVisible(Fn)) {
+      auto Decl = cast<mlir::func::FuncOp>(Fn->cloneWithoutRegions());
+      Decl.setPrivate();
+      Result->push_back(Decl);
+    }
+  }
+  C.Cont(schir::Value(Result.release().getOperation()));
 }
 
 // Get the list of the init functions of the C++-visible structs in a

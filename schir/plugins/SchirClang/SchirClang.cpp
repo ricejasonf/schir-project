@@ -72,6 +72,7 @@ ContextLocal parse_type;
 ContextLocal template_probe;
 ContextLocal flush_tokens;
 ContextLocal namespace_prefix;
+ContextLocal is_translation_unit_scope;
 ContextLocal current_schir_clang;
 
 void LoadModule(schir::Context& Context) {
@@ -88,7 +89,8 @@ void LoadModule(schir::Context& Context) {
     {"template-probe", ::template_probe.get(Context)},
     {"flush-tokens", ::flush_tokens.get(Context)},
     {"current-schir-clang", ::current_schir_clang.get(Context)},
-    {"namespace-prefix", ::namespace_prefix.get(Context)}
+    {"namespace-prefix", ::namespace_prefix.get(Context)},
+    {"translation-unit-scope?", ::is_translation_unit_scope.get(Context)}
   });
 }
 
@@ -369,6 +371,14 @@ public:
       C.Cont(schir::Value(C.CreateString(Prefix)));
     };
 
+    // Return true if the pragma is at translation unit scope.
+    auto is_translation_unit_scope = [&P](schir::Context& C,
+                                          schir::ValueRefs Args) {
+      if (!Args.empty())
+        return C.RaiseError("invalid arity");
+      C.Cont(schir::Bool(P.getActions().CurContext->isTranslationUnit()));
+    };
+
     // Find a file with Clang's header search.
     auto LookupFile = [&P](clang::SourceLocation Loc,
                            llvm::StringRef Filename) {
@@ -461,6 +471,8 @@ public:
     ::parse_type.set(Context, Context.CreateLambda(parse_type));
     ::template_probe.set(Context, Context.CreateLambda(template_probe));
     ::namespace_prefix.set(Context, Context.CreateLambda(namespace_prefix));
+    ::is_translation_unit_scope.set(Context,
+        Context.CreateLambda(is_translation_unit_scope));
     // (write-lexer Loc StrN ...)
     ::write_lexer.set(Context,
         Context.CreateLambda([InstPtr](schir::Context& C,

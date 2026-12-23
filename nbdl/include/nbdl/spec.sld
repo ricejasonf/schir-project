@@ -6,6 +6,11 @@
           (schir mlir all-passes)
           (schir llvm pass)
           (schir clang)
+          (schir mangle)
+          (only (schir builtins)
+                load-prebuilt-module
+                save-prebuilt-module
+                prebuilt-module-writable?)
           (nbdl spec impl))
   (begin
     ;; Note that the %match functions in this implementation
@@ -22,6 +27,8 @@
       (load-builtin "nbdl_spec_notify_handlers"))
     (define external-c-fns
       (load-builtin "nbdl_spec_external_c_fns"))
+    (define create-library-module
+      (load-builtin "nbdl_spec_create_library_module"))
     (define struct-init-fns
       (load-builtin "nbdl_spec_struct_init_fns"))
     (define define-llvm-wrapper
@@ -168,11 +175,26 @@
     ;;      linkage of lowered functions and anonymous namespaces.
     (define (%export-sym-name Name QualName Kind)
       (cond
-        ((null? (%export-kinds Name)) Name)
+        ((null? (%export-kinds Name)) (%internal-name Name))
         ;; Suffix the name of a match-fn exported to C++ so it is
         ;; distinct from the name of its wrapper. (see make-match-fn)
         ((eq? Kind 'match-fn) (string-append QualName ".match_fn"))
         (else QualName)))
+
+    ;; Qualify Name with the C++ namespace of its definition.
+    (define (%qualified-name Name)
+      (if %library
+        (string-append "::" (%library-namespace %library)
+                       "::" (symbol->string Name))
+        (namespace-prefix Name)))
+
+    ;; Get the symbol name of a definition that is not exported and qualify
+    ;; it with the mangled name of its library if there is one.
+    (define (%internal-name Name)
+      (if %library
+        (string-append (%library-mangled-name %library)
+                       "::" (symbol->string Name))
+        Name))
 
     ;; Return the kinds that Name is exported as. (see exported-as?)
     (define (%export-kinds Name)
@@ -286,6 +308,13 @@
     ;; Create the ops of the module's definitions and process exports.
     ;; Return the module and start a new one (even if finalizing fails.)
     (define (finalize-module)
+      (when %library
+        (error "define-nbdl-library already calls finalize-module"))
+      (%finalize-module (lambda (Module Defs) #f)))
+
+    ;; Finalize the module and call OnInferred with it and its definitions
+    ;; after inference.
+    (define (%finalize-module OnInferred)
       (define Module (%main-module))
       (define Defs (%used-defs (reverse %top-level-defs)))
       (define CppDefs (%exported-defs Defs 'cpp))
@@ -316,6 +345,7 @@
                                     (not (%delayed-struct-def? Def))))))
       ;; Infer types and simplify operations.
       (run-inference-passes Module)
+      (OnInferred Module Defs)
       ;; Define each remaining struct.
       (for-each (emit-cpp Module translate-cpp)
                 (%filter-ops CppDefs %delayed-struct-def?))
@@ -429,7 +459,7 @@
       (define Sym (%name->symbol Name))
       (when %current-top-level-def
         (error-with-loc Loc "definition must be at the top level"))
-      (let ((Def (%make-top-level-def Loc Kind Sym (namespace-prefix Sym)
+      (let ((Def (%make-top-level-def Loc Kind Sym (%qualified-name Sym)
                                       #f #f (%main-module) Thunk #f)))
         (set! %top-level-defs (cons Def %top-level-defs))
         Def))
@@ -1985,22 +2015,26 @@
           Name
           'fn
           (lambda (SymName)
-            (%create-func Loc SymName
-                          (map Lift (ArgTypesProc))
-                          (map Lift (ResultTypesProc))
-                          BodyProc)))))
+            (apply %create-func Loc SymName
+                   (map Lift (ArgTypesProc))
+                   (map Lift (ResultTypesProc))
+                   BodyProc
+                   (%library-export-attrs (%name->symbol Name)))))))
 
     ;; Create a func.func named SymName whose body calls BodyProc with its
     ;; parameters of the types ArgTypes.
-    (define (%create-func Loc SymName ArgTypes ResultTypes BodyProc)
+    ;; Add each of Attrs (Name Attr) to its attributes.
+    (define (%create-func Loc SymName ArgTypes ResultTypes BodyProc . Attrs)
       (create-op*
         "func.func"
         Loc
-        (list (list "sym_name" (string-attr SymName))
-              (list "function_type"
-                    (type-attr
-                      (%function-type (list->vector ArgTypes)
-                                      (list->vector ResultTypes)))))
+        (append
+          (list (list "sym_name" (string-attr SymName))
+                (list "function_type"
+                      (type-attr
+                        (%function-type (list->vector ArgTypes)
+                                        (list->vector ResultTypes)))))
+          Attrs)
         '()
         '()
         (list (list ArgTypes BodyProc))))
@@ -2270,6 +2304,220 @@
          (%export-shader
            (list (%export-name 'Name (syntax-source-loc Name)) ...)))))
 
+    ;; Denote the library whose body is running.
+    ;; Op is the module that was loaded for it or #f if it is being built.
+    (define-record-type <library>
+      (%make-library Name MangledName Namespace Exports Op Restore)
+      library?
+      (Name %library-name)
+      (MangledName %library-mangled-name)
+      (Namespace %library-namespace %set-library-namespace!)
+      ;; Store the exported names as (Name . Loc).
+      (Exports %library-exports %set-library-exports!)
+      (Op %library-op %set-library-op!)
+      ;; Store a thunk that restores the enclosing definitions.
+      (Restore %library-restore))
+
+    ;; Store the library whose body is running or #f.
+    (define %library #f)
+
+    ;; Store the name of the library that define-nbdl-library is building
+    ;; or #f.
+    (define %building-library-name #f)
+
+    ;; Store the built library until its files are saved.
+    (define %built-library #f)
+
+    ;; Return a thunk that restores the current definitions and exports.
+    (define (%save-definitions)
+      (define Library %library)
+      (define MainModule main-module)
+      (define Defs %top-level-defs)
+      (define CppNames export-cpp-names)
+      (define CNames export-c-names)
+      (define CInternalNames export-c-internal-names)
+      (define ShaderNames export-shader-names)
+      (define WriteLower? %write-lower-module?)
+      (lambda ()
+        (set! %library Library)
+        (set! main-module MainModule)
+        (set! %top-level-defs Defs)
+        (set! export-cpp-names CppNames)
+        (set! export-c-names CNames)
+        (set! export-c-internal-names CInternalNames)
+        (set! export-shader-names ShaderNames)
+        (set! %write-lower-module? WriteLower?)))
+
+    ;; Get the attributes that say how the function Name of a library is
+    ;; exported to other translation units.
+    (define (%library-export-attrs Name)
+      (cond
+        ((not %library) '())
+        ((exported-as? Name 'cpp) (list (list "nbdl.export_cpp" (unit-attr))))
+        ((exported-as? Name 'c) (list (list "nbdl.export_c" (unit-attr))))
+        (else '())))
+
+    ;; Start the body of the library Name.
+    ;; Load its module unless it is being built.
+    (define (%begin-library Name)
+      (define MangledName (%mangle-library '_NBDL Name))
+      (define Restore (%save-definitions))
+      (define Op
+        (if (equal? Name %building-library-name)
+          #f
+          (or (load-prebuilt-module MangledName)
+              (error "module of the library is not built: {}" Name))))
+      (%reset-module)
+      (set! main-module Op)
+      (set! %library
+        (%make-library Name MangledName MangledName '() Op Restore)))
+
+    ;; Get the mangled name of a library as a string.
+    (define (%mangle-library Prefix Name)
+      (string-append (mangle-module Prefix Name)))
+
+    ;; Set the C++ namespace of the library whose body is running.
+    (define (%set-namespace Loc Name)
+      (unless (equal? (%library-namespace %library)
+                      (%library-mangled-name %library))
+        (error-with-loc Loc "library has more than one namespace"))
+      (%set-library-namespace! %library (symbol->string Name)))
+
+    ;; Add export specs given as (Spec . Loc) to the exports of the library.
+    (define (%add-library-exports Specs)
+      (%set-library-exports! %library
+        (append
+          (%library-exports %library)
+          (map (lambda (Spec)
+                 ;; Use the internal name of (rename Internal External).
+                 (if (pair? (car Spec))
+                   (cons (cadr (car Spec)) (cdr Spec))
+                   Spec))
+               Specs))))
+
+    ;; Finish the body of a library.
+    (define (%end-library)
+      (define Library %library)
+      (if (%library-op Library)
+        (%resolve-library-defs Library)
+        (%finalize-library Library))
+      ((%library-restore Library)))
+
+    ;; Set the op of each definition to the one in the loaded module.
+    ;; Leave out a definition that is not in the module.
+    (define (%resolve-library-defs Library)
+      (for-each
+        (lambda (Def)
+          (define SymName (top-level-def-sym-name Def))
+          (define Op (module-lookup (%library-op Library) SymName))
+          (%set-top-level-def-sym-name! Def SymName)
+          (unless (null? Op)
+            (%set-top-level-def-op! Def Op)))
+        %top-level-defs))
+
+    ;; Finalize the definitions of a library in its C++ namespace and
+    ;; create the module for other translation units.
+    (define (%finalize-library Library)
+      (define (WriteCpp Str)
+        (write-lexer (current-source-loc) Str))
+      (define (Exported? Def)
+        (and (assq (top-level-def-name Def) (%library-exports Library))
+             (not (eq? (top-level-def-kind Def) 'match-fn-wrapper))))
+      (WriteCpp (string-append "namespace " (%library-namespace Library)
+                               " {"))
+      (flush-tokens)
+      (guard (E (else (WriteCpp "}") (raise E)))
+        (%finalize-module
+          (lambda (Module Defs)
+            (%set-library-op! Library
+              (create-library-module Module
+                                     (%filter-ops Defs Exported?))))))
+      (WriteCpp "}")
+      (flush-tokens)
+      (set! %built-library Library))
+
+    ;; Run the body of the library Name and save its prebuilt files.
+    (define (%build-library Loc Name)
+      (define MangledName (%mangle-library '_SCHIR Name))
+      (unless (translation-unit-scope?)
+        (error-with-loc Loc
+          "define-nbdl-library must be at translation unit scope"))
+      (unless (eq? prebuilt-module-writable? #t)
+        (error-with-loc Loc
+          "define-nbdl-library requires a prebuilt module path"))
+      (let ((Restore (%save-definitions)))
+        (dynamic-wind
+          (lambda () (set! %building-library-name Name))
+          (lambda () (load_module (string->symbol MangledName)))
+          (lambda ()
+            (set! %building-library-name #f)
+            (Restore))))
+      (save-prebuilt-module (%library-mangled-name %built-library)
+                            (%library-op %built-library))
+      (save-prebuilt-module MangledName)
+      (set! %built-library #f))
+
+    ;; Define a library of nbdl definitions that other translation units can
+    ;; import. Take import, export, begin and the following declarations:
+    ;;   (namespace Name) sets the C++ namespace of the definitions.
+    ;;   (export-cpp Name ...), (export-c Name ...),
+    ;;   (export-c-internal Name ...) and (export-shader Name ...)
+    ;; Finalize the module at the end of the body.
+    (define-syntax define-nbdl-library
+      (syntax-rules ()
+        ((define-nbdl-library Name Decl ...)
+         (%define-library Name ((%library-decl "begin" Name)) Decl ...))))
+
+    ;; Collect the declarations of define-library in the first list.
+    ;; Wrap each one that it does not have with %library-decl.
+    (define-syntax %define-library
+      (syntax-rules (namespace import begin export)
+        ((%define-library Name (Decl ...))
+         (begin
+           (define-library Name
+             Decl ...
+             (%library-decl "end"))
+           (%build-library (syntax-source-loc Name) 'Name)))
+        ;; Move the namespace before the definitions.
+        ((%define-library Name (Begin Decl ...) (namespace Arg ...) Rest ...)
+         (%define-library Name
+           (Begin (%library-decl (namespace Arg ...)) Decl ...)
+           Rest ...))
+        ((%define-library Name (Decl ...) (import Arg ...) Rest ...)
+         (%define-library Name (Decl ... (import Arg ...)) Rest ...))
+        ((%define-library Name (Decl ...) (begin Arg ...) Rest ...)
+         (%define-library Name (Decl ... (begin Arg ...)) Rest ...))
+        ((%define-library Name (Decl ...) (export Arg ...) Rest ...)
+         (%define-library Name
+           (Decl ... (export Arg ...) (%library-decl (export Arg ...)))
+           Rest ...))
+        ((%define-library Name (Decl ...) Other Rest ...)
+         (%define-library Name (Decl ... (%library-decl Other)) Rest ...))))
+
+    ;; Expand a declaration that define-library does not have.
+    ;; Export this since define-library looks it up where it is used.
+    (define-syntax %library-decl
+      (syntax-rules (namespace export export-cpp export-c export-c-internal
+                     export-shader)
+        ((%library-decl "begin" Name)
+         (begin (%begin-library 'Name)))
+        ((%library-decl "end")
+         (begin (%end-library)))
+        ((%library-decl (namespace Name))
+         (begin (%set-namespace (syntax-source-loc Name) 'Name)))
+        ((%library-decl (export Spec ...))
+         (begin
+           (%add-library-exports
+             (list (cons 'Spec (syntax-source-loc Spec)) ...))))
+        ((%library-decl (export-cpp Name ...))
+         (begin (export-cpp Name ...)))
+        ((%library-decl (export-c Name ...))
+         (begin (export-c Name ...)))
+        ((%library-decl (export-c-internal Name ...))
+         (begin (export-c-internal Name ...)))
+        ((%library-decl (export-shader Name ...))
+         (begin (export-shader Name ...)))))
+
     (define (run-pass-nbdl-flatten)
       (nbdl_run_flatten_pass
         (%main-module) current-schir-clang))
@@ -2364,9 +2612,13 @@
     make-stable-struct
     make-alias
     finalize-module
+    define-nbdl-library
+    %library-decl
     write-lower-module
 
     ;; Reexport some base stuff
+    begin
+    export
     define
     for-each
     define-syntax

@@ -995,7 +995,7 @@ private:
     mlir::Region& Body = Op.getBody();
 
     // Write the return type.
-    OS << "inline ";
+    WriteInline(Op);
     if (FT.getNumResults() == 0) {
       OS << "void";
     } else {
@@ -1022,11 +1022,17 @@ private:
     OS << "}";
   }
 
+  // Write inline unless other translation units link to the function.
+  void WriteInline(FuncOp Op) {
+    if (!Op->hasAttr(nbdl_spec::ExportCppAttrName))
+      OS << "inline ";
+  }
+
   // Declare a normal function.
   //  inline R name(T...);
   void WriteNormalFuncDecl(FuncOp Op, llvm::StringRef Name) {
     mlir::FunctionType FT = Op.getFunctionType();
-    OS << "inline ";
+    WriteInline(Op);
     if (FT.getNumResults() == 0) {
       OS << "void";
     } else {
