@@ -773,27 +773,75 @@ void nbdl_spec_notify_handlers(schir::Context& C, schir::ValueRefs Args) {
   C.Cont(C.CreateList(Handlers));
 }
 
-// Get the list of the external functions in a module that are exported to
-// C by another module in order.
-// (external-c-fns module)
-void nbdl_spec_external_c_fns(schir::Context& C, schir::ValueRefs Args) {
-  if (Args.size() != 1)
+// Get the list of the external functions in a module that have the
+// attribute AttrName in order.
+// (external-fns module attr-name)
+void nbdl_spec_external_fns(schir::Context& C, schir::ValueRefs Args) {
+  if (Args.size() != 2)
     return C.RaiseError("invalid arity");
   auto Module = dyn_cast_or_null<mlir::ModuleOp>(
-      dyn_cast<mlir::Operation>(Args.front()));
+      dyn_cast<mlir::Operation>(Args[0]));
   if (!Module)
-    return C.RaiseError("expecting builtin.module: {}", Args.front());
+    return C.RaiseError("expecting builtin.module: {}", Args[0]);
+  llvm::StringRef AttrName = Args[1].getStringRef();
+  if (AttrName.empty())
+    return C.RaiseError("expecting nonempty string-like: {}", Args[1]);
   llvm::SmallVector<schir::Value, 4> Fns;
   for (auto Fn : Module.getOps<mlir::func::FuncOp>())
-    if (Fn.isExternal() && Fn->hasAttr(nbdl_spec::ExportCAttrName))
+    if (Fn.isExternal() && Fn->hasAttr(AttrName))
       Fns.push_back(schir::Value(Fn.getOperation()));
   C.Cont(C.CreateList(Fns));
+}
+
+// Copy each definition that a module refers to, directly or via another
+// copy, from the first of the library modules that has it.
+// (import-library-ops module library ...)
+void nbdl_spec_import_library_ops(schir::Context& C,
+                                  schir::ValueRefs Args) {
+  if (Args.empty())
+    return C.RaiseError("invalid arity");
+  llvm::SmallVector<mlir::ModuleOp, 4> Modules;
+  for (schir::Value Arg : Args) {
+    auto M = dyn_cast_or_null<mlir::ModuleOp>(
+        dyn_cast<mlir::Operation>(Arg));
+    if (!M)
+      return C.RaiseError("expecting builtin.module: {}", Arg);
+    Modules.push_back(M);
+  }
+  mlir::ModuleOp Module = Modules.front();
+  llvm::ArrayRef<mlir::ModuleOp> Libraries =
+    llvm::ArrayRef(Modules).drop_front();
+
+  // Visit each copy that the loop adds to the end too.
+  mlir::SymbolTable Symbols(Module);
+  for (mlir::Operation& Op : *Module.getBody()) {
+    auto Uses = mlir::SymbolTable::getSymbolUses(&Op);
+    if (!Uses)
+      continue;
+    for (mlir::SymbolTable::SymbolUse const& Use : *Uses) {
+      mlir::StringAttr Name = Use.getSymbolRef().getRootReference();
+      if (Symbols.lookup(Name))
+        continue;
+      mlir::Operation* Def = nullptr;
+      for (mlir::ModuleOp Library : Libraries)
+        if ((Def = Library.lookupSymbol(Name)))
+          break;
+      if (!Def)
+        continue;
+      mlir::Operation* Copy = Def->clone();
+      Copy->setAttr(nbdl_spec::ImportedAttrName,
+                    mlir::UnitAttr::get(Copy->getContext()));
+      Symbols.insert(Copy, Module.getBody()->end());
+    }
+  }
+  C.Cont();
 }
 
 // Create a module of the definitions in a module that other translation
 // units need where Exports are the exported ops.
 // Copy each function that is exported to C++ or C as an external function,
-// leave out the other functions, and copy everything else.
+// leave out the other functions and the imported definitions, and copy
+// everything else.
 // (create-library-module module exports)
 void nbdl_spec_create_library_module(schir::Context& C,
                                      schir::ValueRefs Args) {
@@ -861,6 +909,8 @@ void nbdl_spec_create_library_module(schir::Context& C,
   auto Result = mlir::OwningOpRef<mlir::ModuleOp>(
       mlir::ModuleOp::create(Module.getLoc()));
   for (mlir::Operation& Op : *Module.getBody()) {
+    if (Op.hasAttr(nbdl_spec::ImportedAttrName))
+      continue;
     auto Fn = dyn_cast<mlir::func::FuncOp>(Op);
     if (!Fn) {
       Result->push_back(Op.clone());

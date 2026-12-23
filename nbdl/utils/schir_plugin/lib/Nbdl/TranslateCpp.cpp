@@ -976,12 +976,12 @@ public:
     if (FT.getNumResults() > 1)
       return SetError("multiple return types are not supported in C++", Op);
 
-    mlir::Region& Body = Op.getBody();
-    if (Body.empty())
-      return SetError("empty function body", Op);
-
     if (IsLLVMWrapper)
       return WriteLLVMWrapper(Op, Name);
+    if (IsDeclaration)
+      return WriteNormalFuncDecl(Op, Name);
+    if (Op.isExternal())
+      return SetError("empty function body", Op);
     VisitNormalFunc(Op, Name);
   }
 
@@ -989,8 +989,6 @@ private:
   // Write a normal function for a FuncOp
   // whose types are all mappable to C++.
   void VisitNormalFunc(FuncOp Op, llvm::StringRef Name) {
-    if (IsDeclaration)
-      return WriteNormalFuncDecl(Op, Name);
     mlir::FunctionType FT = Op.getFunctionType();
     mlir::Region& Body = Op.getBody();
 
@@ -1066,7 +1064,6 @@ private:
   //  }
   void WriteLLVMWrapper(FuncOp Op, llvm::StringRef Name) {
     mlir::FunctionType FT = Op.getFunctionType();
-    mlir::Region& Body = Op.getBody();
     std::string AdapterName = getCAdapterName(Op.getSymName());
 
     // Declare the adapter.
@@ -1086,15 +1083,14 @@ private:
        << ' ' << Name;
 
     // Write parameters.
-    ValueMapScope Scope(ValueMap);
     OS << '(';
-    for (mlir::BlockArgument Arg : Body.getArguments()) {
+    for (auto [I, T] : llvm::enumerate(FT.getInputs())) {
       llvm::SmallString<64> ArgTypename;
-      if (!schir::MappableToCpp::lookup(Arg.getType(), ArgTypename))
+      if (!schir::MappableToCpp::lookup(T, ArgTypename))
         return SetError("parameter type is not mappable to C++", Op);
-      if (Arg.getArgNumber() != 0)
+      if (I != 0)
         OS << ", ";
-      OS << ArgTypename << ' ' << SetLocalVarName(Arg, "arg_");
+      OS << ArgTypename << " arg_" << I;
     }
     OS << ") {\n";
 
@@ -1105,10 +1101,8 @@ private:
     llvm::ListSeparator Sep;
     if (!ResultTypename.empty())
       OS << Sep << "&result";
-    for (mlir::BlockArgument Arg : Body.getArguments()) {
-      OS << Sep << '&';
-      PrintLocalVal(Arg);
-    }
+    for (unsigned I : llvm::seq(FT.getNumInputs()))
+      OS << Sep << "&arg_" << I;
     OS << ");\n";
     if (!ResultTypename.empty())
       OS << "return result;\n";

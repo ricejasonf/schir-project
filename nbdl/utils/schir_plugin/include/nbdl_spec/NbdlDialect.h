@@ -69,6 +69,10 @@ inline constexpr llvm::StringLiteral ExportCppAttrName =
 inline constexpr llvm::StringLiteral ExportCAttrName =
   "nbdl.export_c";
 
+// Mark a copy of a definition that another module owns.
+inline constexpr llvm::StringLiteral ImportedAttrName =
+  "nbdl.imported";
+
 // Get the C linkage name of the adapter for a function lowered to LLVM
 // given its symbol name.
 // Each name component is prefixed with its length.

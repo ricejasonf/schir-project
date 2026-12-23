@@ -25,8 +25,10 @@
       (load-builtin "nbdl_spec_declare_cpp"))
     (define notify-handlers
       (load-builtin "nbdl_spec_notify_handlers"))
-    (define external-c-fns
-      (load-builtin "nbdl_spec_external_c_fns"))
+    (define external-fns
+      (load-builtin "nbdl_spec_external_fns"))
+    (define import-library-ops
+      (load-builtin "nbdl_spec_import_library_ops"))
     (define create-library-module
       (load-builtin "nbdl_spec_create_library_module"))
     (define struct-init-fns
@@ -332,7 +334,9 @@
           (%resolve-exports Defs)
           (set! FinalizeShaders (%begin-shader-backend ShaderDefs))
           (%create-top-level-ops Defs)
-          (%check-exports-defined Defs))
+          (%check-exports-defined Defs)
+          (when %library
+            (apply import-library-ops Module (map %library-op %libraries))))
         %reset-module)
       ;; Forward declare every struct.
       (for-each (emit-cpp Module declare-cpp)
@@ -367,7 +371,7 @@
       (for-each add-to-lower-module (%filter-ops CInternalDefs %fn-def?))
       (for-each add-to-lower-module (%filter-ops ShaderDefs %fn-def?))
       (when lower-module
-        (for-each add-to-lower-module (external-c-fns Module))
+        (for-each add-to-lower-module (external-fns Module "nbdl.export_c"))
         (%copy-struct-ops (%filter-ops Defs Lowerable?))
         (apply run-passes lower-module "nbdl-lower" %lowering-passes)
         (when WriteLower?
@@ -381,7 +385,8 @@
       (when FinalizeShaders
         (FinalizeShaders Module (%filter-ops ShaderDefs %fn-def?)))
       (when llvm-module
-        (for-each (lambda (Op) (lower-to-llvm Op #f)) (external-c-fns Module))
+        (for-each (lambda (Op) (lower-to-llvm Op #f))
+                  (external-fns Module "nbdl.export_c"))
         (run-passes llvm-module "nbdl-to-llvm" "nbdl-c-adapter")
         (inject-module llvm-module))
       (%reset-lower-modules)
@@ -419,7 +424,7 @@
     ;; Denote a definition whose op Thunk creates in finalize-module.
     (define-record-type <top-level-def>
       (%make-top-level-def Loc Kind Name QualName SymName TypeName
-                           Module Thunk Op)
+                           Module Library Thunk Op)
       top-level-def?
       (Loc top-level-def-loc)
       (Kind top-level-def-kind)
@@ -431,6 +436,8 @@
       ;; finalize-module or #f.
       (TypeName %top-level-def-type-name %set-top-level-def-type-name!)
       (Module top-level-def-module)
+      ;; Store the library that defines it or #f.
+      (Library %top-level-def-library)
       (Thunk %top-level-def-thunk)
       (Op %top-level-def-op %set-top-level-def-op!))
 
@@ -460,7 +467,8 @@
       (when %current-top-level-def
         (error-with-loc Loc "definition must be at the top level"))
       (let ((Def (%make-top-level-def Loc Kind Sym (%qualified-name Sym)
-                                      #f #f (%main-module) Thunk #f)))
+                                      #f #f (%main-module) %library
+                                      Thunk #f)))
         (set! %top-level-defs (cons Def %top-level-defs))
         Def))
 
@@ -570,9 +578,17 @@
       (define Names (map top-level-def-name Defs))
       (%for-each-error
         (lambda (Export)
-          (unless (memq (car Export) Names)
-            (error-with-loc (cdr Export) "exported name is not defined: {}"
-                            (car Export))))
+          (define Name (car Export))
+          (define Loc (cdr Export))
+          (cond
+            ((memq Name Names) #t)
+            ((%exporting-library Name)
+             => (lambda (Library)
+                  (error-with-loc
+                    Loc "exported name is defined by another library {}: {}"
+                    (%library-name Library) Name)))
+            (else
+             (error-with-loc Loc "exported name is not defined: {}" Name))))
         (append export-cpp-names export-c-names
                 export-c-internal-names export-shader-names)))
 
@@ -696,6 +712,7 @@
         ((path-spec? Expr)
          (%match-path-spec Expr Fn))
         ((named-fn? Expr)
+         (%check-library-use Loc (named-fn-def Expr))
          (Fn (build-func-name Expr)))
         ((named-struct? Expr)
          (Fn (build-struct-name Loc Expr)))
@@ -2312,7 +2329,7 @@
       (Name %library-name)
       (MangledName %library-mangled-name)
       (Namespace %library-namespace %set-library-namespace!)
-      ;; Store the exported names as (Name . Loc).
+      ;; Store the exported names as (InternalName . ExternalName).
       (Exports %library-exports %set-library-exports!)
       (Op %library-op %set-library-op!)
       ;; Store a thunk that restores the enclosing definitions.
@@ -2320,6 +2337,44 @@
 
     ;; Store the library whose body is running or #f.
     (define %library #f)
+
+    ;; Store the libraries that were built or loaded.
+    (define %libraries '())
+
+    ;; Store the loaded libraries whose functions are not declared in C++.
+    (define %undeclared-libraries '())
+
+    ;; Return a library that exports Name or #f.
+    (define (%exporting-library Name)
+      (define (Exports? Library)
+        (any (lambda (Export) (eq? (cdr Export) Name))
+             (%library-exports Library)))
+      (let ((Libraries (%filter Exports? %libraries)))
+        (and (pair? Libraries) (car Libraries))))
+
+    ;; Raise an error at Loc if the current definitions cannot use Def.
+    ;; Require a library to use only its own definitions and those in the
+    ;; modules of other libraries.
+    (define (%check-library-use Loc Def)
+      (define Library (%top-level-def-library Def))
+      (cond
+        ((eq? Library %library) #t)
+        ((not %library)
+         (error-with-loc
+           Loc "definition of a library may only be used by a library: {}"
+           (top-level-def-name Def)))
+        ((not Library)
+         (error-with-loc
+           Loc "library uses a definition that is not in a library: {}"
+           (top-level-def-name Def)))
+        ((not (%library-op Library))
+         (error-with-loc Loc "library is not built because of an error: {}"
+                         (%library-name Library)))
+        ((null? (module-lookup (%library-op Library)
+                               (top-level-def-sym-name Def)))
+         (error-with-loc
+           Loc "definition is not exported by the library {}: {}"
+           (%library-name Library) (top-level-def-name Def)))))
 
     ;; Store the name of the library that define-nbdl-library is building
     ;; or #f.
@@ -2383,16 +2438,16 @@
         (error-with-loc Loc "library has more than one namespace"))
       (%set-library-namespace! %library (symbol->string Name)))
 
-    ;; Add export specs given as (Spec . Loc) to the exports of the library.
+    ;; Add export specs to the exports of the library.
     (define (%add-library-exports Specs)
       (%set-library-exports! %library
         (append
           (%library-exports %library)
           (map (lambda (Spec)
-                 ;; Use the internal name of (rename Internal External).
-                 (if (pair? (car Spec))
-                   (cons (cadr (car Spec)) (cdr Spec))
-                   Spec))
+                 ;; Take (rename Internal External) or a name.
+                 (if (pair? Spec)
+                   (cons (cadr Spec) (caddr Spec))
+                   (cons Spec Spec)))
                Specs))))
 
     ;; Finish the body of a library.
@@ -2413,27 +2468,52 @@
           (%set-top-level-def-sym-name! Def SymName)
           (unless (null? Op)
             (%set-top-level-def-op! Def Op)))
-        %top-level-defs))
+        %top-level-defs)
+      (set! %libraries (cons Library %libraries))
+      (set! %undeclared-libraries (cons Library %undeclared-libraries)))
 
-    ;; Finalize the definitions of a library in its C++ namespace and
-    ;; create the module for other translation units.
-    (define (%finalize-library Library)
+    ;; Call Thunk with the C++ namespace of Library open.
+    (define (%with-library-namespace Library Thunk)
       (define (WriteCpp Str)
         (write-lexer (current-source-loc) Str))
-      (define (Exported? Def)
-        (and (assq (top-level-def-name Def) (%library-exports Library))
-             (not (eq? (top-level-def-kind Def) 'match-fn-wrapper))))
       (WriteCpp (string-append "namespace " (%library-namespace Library)
                                " {"))
       (flush-tokens)
       (guard (E (else (WriteCpp "}") (raise E)))
-        (%finalize-module
-          (lambda (Module Defs)
-            (%set-library-op! Library
-              (create-library-module Module
-                                     (%filter-ops Defs Exported?))))))
+        (Thunk))
       (WriteCpp "}")
-      (flush-tokens)
+      (flush-tokens))
+
+    ;; Declare the functions of each loaded library in C++ once.
+    (define (%declare-libraries)
+      (define Libraries (reverse %undeclared-libraries))
+      (set! %undeclared-libraries '())
+      (for-each
+        (lambda (Library)
+          (define Op (%library-op Library))
+          (%with-library-namespace Library
+            (lambda ()
+              (for-each (emit-cpp Op declare-cpp)
+                        (external-fns Op "nbdl.export_cpp"))
+              (for-each (emit-cpp Op define-llvm-wrapper)
+                        (external-fns Op "nbdl.export_c")))))
+        Libraries))
+
+    ;; Finalize the definitions of a library in its C++ namespace and
+    ;; create the module for other translation units.
+    (define (%finalize-library Library)
+      (define (Exported? Def)
+        (and (assq (top-level-def-name Def) (%library-exports Library))
+             (not (eq? (top-level-def-kind Def) 'match-fn-wrapper))))
+      (%declare-libraries)
+      (%with-library-namespace Library
+        (lambda ()
+          (%finalize-module
+            (lambda (Module Defs)
+              (%set-library-op! Library
+                (create-library-module Module
+                                       (%filter-ops Defs Exported?)))))))
+      (set! %libraries (cons Library %libraries))
       (set! %built-library Library))
 
     ;; Run the body of the library Name and save its prebuilt files.
@@ -2507,8 +2587,7 @@
          (begin (%set-namespace (syntax-source-loc Name) 'Name)))
         ((%library-decl (export Spec ...))
          (begin
-           (%add-library-exports
-             (list (cons 'Spec (syntax-source-loc Spec)) ...))))
+           (%add-library-exports '(Spec ...))))
         ((%library-decl (export-cpp Name ...))
          (begin (export-cpp Name ...)))
         ((%library-decl (export-c Name ...))
