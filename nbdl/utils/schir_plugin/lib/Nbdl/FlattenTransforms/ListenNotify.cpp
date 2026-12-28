@@ -124,12 +124,6 @@ mlir::Operation* getInvalidListenParent(nbdl_spec::ListenOp Op,
   return nullptr;
 }
 
-// Return true if Op is in a match-fn or closure that is not inlined.
-bool isInUninlinedBody(mlir::Operation* Op) {
-  return Op->getParentOfType<nbdl_spec::DefineMatchFnOp>() ||
-         isInClosure(Op, /*Root=*/nullptr);
-}
-
 // Hold the root type, the listener path, and the handler of a listen.
 struct ListenTarget {
   nbdl_spec::StructType RootT;

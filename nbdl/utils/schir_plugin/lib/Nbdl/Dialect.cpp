@@ -413,6 +413,9 @@ llvm::LogicalResult nbdl_spec::DefineMemberOp::verify() {
   mlir::Block& Init = getInit().front();
   if (Init.getNumArguments() != 0)
     return emitOpError("expecting no block arguments");
+  if (!Init.empty() && isa<MatchOp>(Init.back()))
+    return emitOpError("cannot match a store in the init args of a member: ")
+      << getName();
   if (Init.empty() || !isa<ContOp>(Init.back()))
     return emitOpError("expecting nbdl.cont to terminate the member");
   return llvm::success();

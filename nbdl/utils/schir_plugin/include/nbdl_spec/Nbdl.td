@@ -728,14 +728,25 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
   }];
 }
 
-def Nbdl_DefineMemberOp : Nbdl_Op<"define_member",
-    [HasParent<"::nbdl_spec::DefineStructOp">, SingleBlock]> {
+def Nbdl_DefineMemberOp : Nbdl_Op<"define_member", [SingleBlock]> {
   let description = [{
     Define a member of the parent struct with a member name. The region
     holds the operations that initialize the member and ends with a
     ContOp whose operand is the value of the member, which may be of any
     type. The region may use the arguments of the parent struct but not
     the value of another member.
+
+    Any other parent must end up in the init function of a struct (see
+    DefineStructOp) once its match-fns and closures are inlined. The
+    flatten pass then moves the operation to the end of the body of that
+    struct, so the member is constructed before the init function runs, and
+    its region may not use a value of the init function. The order of
+    the members that it moves is unspecified.
+
+    A member that is defined in an overload of a match exists whichever
+    overload is selected at run time, but not if inference removes the
+    overload. A definition that is equivalent to a previous one of the same
+    name is erased, and any other is an error.
   }];
 
   let regions = (region SizedRegion<1>:$init);

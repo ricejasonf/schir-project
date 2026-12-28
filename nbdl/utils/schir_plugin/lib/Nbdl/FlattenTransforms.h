@@ -25,6 +25,12 @@ inline bool isInClosure(mlir::Operation* Op, mlir::Operation* Root) {
   return false;
 }
 
+// Return true if Op is in a match-fn or closure that is not inlined.
+inline bool isInUninlinedBody(mlir::Operation* Op) {
+  return Op->getParentOfType<nbdl_spec::DefineMatchFnOp>() ||
+         isInClosure(Op, /*Root=*/nullptr);
+}
+
 // Return true if T is a closure (possibly lifted to a store.)
 inline bool isClosureType(mlir::Type T) {
   if (mlir::Type AltT = nbdl_spec::getSingleAltT(T))
@@ -160,6 +166,13 @@ llvm::LogicalResult checkListenAndNotify(mlir::Operation* Root);
 
 // Erase each notify handler that has no listeners with each call on it.
 void eraseEmptyNotifyHandlers(mlir::Operation* Root);
+
+// Add the pattern that moves members from init functions to structs to PS.
+void populateMemberPatterns(mlir::RewritePatternSet& PS);
+
+// Report each member outside of a match-fn that the flatten pass did not
+// move to a struct.
+llvm::LogicalResult checkMembers(mlir::Operation* Root);
 
 // Add the patterns that simplify loops to PS.
 void populateLoopPatterns(mlir::RewritePatternSet& PS);

@@ -9,6 +9,7 @@ add_library(Nbdl MODULE Nbdl.cpp
                         Nbdl/FlattenTransforms/ListenNotify.cpp
                         Nbdl/FlattenTransforms/Loop.cpp
                         Nbdl/FlattenTransforms/Match.cpp
+                        Nbdl/FlattenTransforms/Member.cpp
                         Nbdl/FlattenTransforms/SchirClang.cpp
                         Nbdl/FlattenTransforms/StorePath.cpp
                         Nbdl/Lower.cpp

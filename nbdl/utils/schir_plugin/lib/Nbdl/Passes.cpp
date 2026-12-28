@@ -94,6 +94,7 @@ public:
     populateMatchPatterns(PS, SchirClangOpt.get());
     populateStorePathPatterns(PS);
     populateListenNotifyPatterns(PS);
+    populateMemberPatterns(PS);
     populateLoopPatterns(PS);
     populateInlinePatterns(PS, SchirClangOpt.get());
 
@@ -193,11 +194,13 @@ llvm::LogicalResult runInferencePasses(mlir::Operation* Op,
     return llvm::failure();
   if (llvm::failed(checkStoreComposeEscapes(Op)))
     return llvm::failure();
-  if (llvm::failed(checkStructGets(Op)))
+  // Report both the unresolved members and each get of a missing member.
+  bool HasError = llvm::failed(checkMembers(Op));
+  HasError |= llvm::failed(checkStructGets(Op));
+  if (HasError)
     return llvm::failure();
 
   // It is an error if any function result type was not inferred.
-  bool HasError = false;
   Op->walk([&](mlir::func::FuncOp FuncOp) {
     if (llvm::none_of(FuncOp.getResultTypes(), [](mlir::Type T) {
           return schir_common::isPlaceholder(T); }))

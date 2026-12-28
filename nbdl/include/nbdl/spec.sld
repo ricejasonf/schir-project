@@ -994,6 +994,23 @@
                     (%match-expr KeyLoc Value
                       (lambda (V) (build-cont KeyLoc V)))))))))
 
+    (define (define-member-aux Loc Key Value)
+      (when matching-results?
+        (error-with-loc Loc "define-member has no result"))
+      (close-previous-scope)
+      (%struct-member Loc (list Key Value Loc))
+      (build-discard Loc (build-unit)))
+
+    ;; Define a member of the struct whose init-store hook visits the body
+    ;; that this is in.
+    ;; Do not use the values of that body in its init args.
+    (define-syntax define-member
+      (syntax-rules (init-args:)
+        ((define-member Key Typename (init-args: InitArgN ...))
+         (define-member-aux (syntax-source-loc Key)
+                            Key
+                            (construct Typename InitArgN ...)))))
+
     ;; Define a struct named Name and return its named-struct.
     ;; Call InitParamTypesProc in finalize-module to get the types of the
     ;; init params.
@@ -2681,6 +2698,7 @@
     member-name-literal?
     member-name-type
     define-struct
+    define-member
     define-alias
     store-compose
     construct
