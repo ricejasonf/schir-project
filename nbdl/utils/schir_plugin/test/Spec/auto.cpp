@@ -34,21 +34,21 @@ void set_to(int& Out, auto Value) {
             set_five)
 
 ; // Infer the type of a raw init-arg.
-; // CHECK-LABEL: func.func @"::foo::auto_param"
+; // CHECK-LABEL: func.func private @"::foo::auto_param"
 ; // CHECK: "nbdl.construct"
 ; // CHECK-SAME: (!nbdl.cpp<"int">) -> !nbdl.cpp<"int">
 (define-fn auto_param ((I : 'int)) -> (!nbdl.unknown)
   (return (construct !auto I)))
 
 ; // Unwrap the single alternative of a store init-arg.
-; // CHECK-LABEL: func.func @"::foo::auto_store"
+; // CHECK-LABEL: func.func private @"::foo::auto_store"
 ; // CHECK: "nbdl.construct"
 ; // CHECK-SAME: (!nbdl.store<!nbdl.cpp<"int">>) -> !nbdl.cpp<"int">
 (define-fn auto_store ((I : 'int)) -> (!nbdl.unknown)
   (return (construct !auto (lift-store I))))
 
 ; // Keep a raw variant init-arg as it is.
-; // CHECK-LABEL: func.func @"::foo::auto_variant"
+; // CHECK-LABEL: func.func private @"::foo::auto_variant"
 ; // CHECK: "nbdl.construct"
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
 (define-fn auto_variant ((B : 'int) (I : 'int) (F : 'float))
@@ -64,7 +64,7 @@ void set_to(int& Out, auto Value) {
   (return))
 
 ; // Cast a plain value to an !auto parameter.
-; // CHECK-LABEL: func.func @"::foo::set_five"
+; // CHECK-LABEL: func.func private @"::foo::set_five"
 ; // CHECK: [[VALUE:%[0-9]+]] = "nbdl.construct"
 ; // CHECK: [[ARG:%[0-9]+]] = "nbdl.cast_arg"([[VALUE]])
 ; // CHECK-SAME: (!nbdl.cpp<"int">) -> !nbdl.unknown

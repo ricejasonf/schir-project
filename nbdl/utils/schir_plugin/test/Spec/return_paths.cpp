@@ -78,7 +78,7 @@ namespace foo {
                              (result-types: i32)))))
 
 ; // Yield the result of each branch from the scf.if and return it.
-; // CHECK-LABEL: func.func @"::foo::max_i32"
+; // CHECK-LABEL: func.func private @"::foo::max_i32"
 ; // CHECK-SAME: (%arg0: i32, %arg1: i32) -> i32 {
 ; // CHECK-NEXT: [[GT:%.+]] = arith.cmpi sgt, %arg0, %arg1 : i32
 ; // CHECK-NEXT: [[MAX:%.+]] = scf.if [[GT]] -> (i32) {
@@ -102,7 +102,7 @@ namespace foo {
 
 ; // Exit the loop with the result of the return and
 ; // pass poison in its place when continuing.
-; // CHECK-LABEL: func.func @"::foo::sum_to_i32"
+; // CHECK-LABEL: func.func private @"::foo::sum_to_i32"
 ; // CHECK-SAME: (%arg0: i32) -> i32 {
 ; // CHECK: [[WHILE:%.+]]:3 = scf.while ([[N:%.+]] = %arg0, [[ACC:%.+]] = %c0_i32)
 ; // CHECK-SAME: : (i32, i32) -> (i32, i32, i32) {
@@ -124,7 +124,7 @@ namespace foo {
   (visit sum_down N 0 (match-fn (Sum) (return Sum))))
 
 ; // Visit a return continuation in each branch.
-; // CHECK-LABEL: func.func @"::foo::max_k_i32"
+; // CHECK-LABEL: func.func private @"::foo::max_k_i32"
 ; // CHECK: scf.if
 ; // CHECK-NOT: nbdl.return_closure
 ; // CHECK: return
@@ -135,7 +135,7 @@ namespace foo {
     (visit K B)))
 
 ; // Pass the return continuation as the continuation of a loop.
-; // CHECK-LABEL: func.func @"::foo::sum_to_k_i32"
+; // CHECK-LABEL: func.func private @"::foo::sum_to_k_i32"
 ; // CHECK: [[WHILE:%.+]]:3 = scf.while
 ; // CHECK: return [[WHILE]]#2 : i32
 (define-fn sum_to_k_i32 ((N : i32)) -> (i32)
@@ -151,7 +151,7 @@ namespace foo {
         (visit sum_sums_down (visit sub_one_i32 N) Next Fn)))))
 
 ; // Pass the result through the iteration values of the outer loop.
-; // CHECK-LABEL: func.func @"::foo::sum_sums_i32"
+; // CHECK-LABEL: func.func private @"::foo::sum_sums_i32"
 ; // CHECK-SAME: (%arg0: i32) -> i32 {
 ; // CHECK: [[OUTER:%.+]]:3 = scf.while
 ; // CHECK-SAME: : (i32, i32) -> (i32, i32, i32) {
@@ -167,7 +167,7 @@ namespace foo {
     (visit count_down (visit sub_one_i32 N))))
 
 ; // Exit the loop from the else branch of a one-armed match-if.
-; // CHECK-LABEL: func.func @"::foo::count_down_i32"
+; // CHECK-LABEL: func.func private @"::foo::count_down_i32"
 ; // CHECK-SAME: (%arg0: i32) {
 ; // CHECK-NEXT: scf.while ([[N:%.+]] = %arg0) : (i32) -> i32 {
 ; // CHECK: [[IF:%.+]]:2 = scf.if {{%.+}} -> (i1, i32) {
@@ -184,7 +184,7 @@ namespace foo {
 
 ; // Yield the flag to continue and the result from the scope of an
 ; // early return and run the code after it only if it continues.
-; // CHECK-LABEL: func.func @"::foo::early_max_i32"
+; // CHECK-LABEL: func.func private @"::foo::early_max_i32"
 ; // CHECK-SAME: (%arg0: i32, %arg1: i32) -> i32 {
 ; // CHECK-NEXT: [[EXIT:%.+]]:2 = scf.execute_region -> (i1, i32) {
 ; // CHECK: scf.yield %false, %arg0 : i1, i32
@@ -202,7 +202,7 @@ namespace foo {
   (return B))
 
 ; // Visit a return continuation followed by more code.
-; // CHECK-LABEL: func.func @"::foo::clamp_k_i32"
+; // CHECK-LABEL: func.func private @"::foo::clamp_k_i32"
 ; // CHECK: scf.execute_region -> (i1, i32)
 (define-fn clamp_k_i32 ((X : i32)) -> (i32)
   (with-return K)
@@ -211,7 +211,7 @@ namespace foo {
   (visit K 0))
 
 ; // Yield the flag to continue after the scope from a loop within it.
-; // CHECK-LABEL: func.func @"::foo::sum_if_positive_i32"
+; // CHECK-LABEL: func.func private @"::foo::sum_if_positive_i32"
 ; // CHECK: scf.execute_region -> (i1, i32)
 ; // CHECK: scf.while
 ; // CHECK-SAME: : (i32, i32) -> (i32, i32, i1, i32) {
@@ -221,7 +221,7 @@ namespace foo {
   (return 0))
 
 ; // Guard the code after a scope that follows another scope.
-; // CHECK-LABEL: func.func @"::foo::two_exits_i32"
+; // CHECK-LABEL: func.func private @"::foo::two_exits_i32"
 ; // CHECK-SAME: (%arg0: i32, %arg1: i32) -> i32 {
 ; // CHECK: [[OUTER:%.+]]:2 = scf.execute_region -> (i1, i32) {
 ; // CHECK-NEXT: [[FIRST:%.+]]:2 = scf.execute_region -> (i1, i32) {
@@ -235,7 +235,7 @@ namespace foo {
   (return (constant-i32 "7")))
 
 ; // Guard the code after a scope within a scope.
-; // CHECK-LABEL: func.func @"::foo::nested_exit_i32"
+; // CHECK-LABEL: func.func private @"::foo::nested_exit_i32"
 ; // CHECK-SAME: (%arg0: i32, %arg1: i32) -> i32 {
 ; // CHECK: [[OUTER:%.+]]:2 = scf.execute_region -> (i1, i32) {
 ; // CHECK: scf.if {{%.+}} -> (i1, i32) {
@@ -250,7 +250,7 @@ namespace foo {
   (return (constant-i32 "7")))
 
 ; // Exit a loop over a memref with the result of a return.
-; // CHECK-LABEL: func.func @"::foo::find_positive_i32"
+; // CHECK-LABEL: func.func private @"::foo::find_positive_i32"
 ; // CHECK: scf.while
 ; // CHECK-SAME: : (index, i1, i32) -> (index, i1, i32) {
 ; // CHECK: arith.andi
@@ -265,7 +265,7 @@ namespace foo {
   (return A))
 
 ; // Exit every loop over a memref with a rank > 1.
-; // CHECK-LABEL: func.func @"::foo::find_positive_2d_i32"
+; // CHECK-LABEL: func.func private @"::foo::find_positive_2d_i32"
 ; // CHECK: scf.while
 ; // CHECK: scf.while
 ; // CHECK-SAME: : (index, i1, i32) -> (index, i1, i32) {
@@ -293,7 +293,7 @@ namespace foo {
 
 ; // Store each element of Src until one is not positive and store 100 if
 ; // every element is positive. (ie return without results)
-; // CHECK-LABEL: func.func @"::foo::store_while_positive"
+; // CHECK-LABEL: func.func private @"::foo::store_while_positive"
 ; // CHECK: scf.while
 ; // CHECK-SAME: : (index, i1) -> (index, i1) {
 (define-fn store_while_positive ((Src : !memref_i32) (Dest : !memref_i32))

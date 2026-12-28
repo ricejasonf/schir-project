@@ -97,6 +97,7 @@ void checkSignatures(llvm::Module& MainModule, llvm::Module& M,
 
 class InjectPass : public llvm::PassInfoMixin<InjectPass> {
   // Translate and link the injected modules, adding any errors to Errors.
+  // Give each private definition internal linkage.
   static bool inject(schir::Context& C, llvm::Module& MainModule,
                      llvm::SmallVectorImpl<std::string>& Errors) {
     llvm::LLVMContext& LLVMCtx = MainModule.getContext();
@@ -104,6 +105,7 @@ class InjectPass : public llvm::PassInfoMixin<InjectPass> {
     schir::Value ModuleList = ::InjectedModules.get(C);
     if (!isa<schir::Pair>(ModuleList))
       return false;
+    llvm::SmallVector<llvm::StringRef> PrivateNames;
     for (schir::Value OpVal : ModuleList) {
       auto* Op = cast<mlir::Operation>(OpVal);
       if (mlir::isa<mlir::ModuleOp>(Op)) {
@@ -122,11 +124,19 @@ class InjectPass : public llvm::PassInfoMixin<InjectPass> {
           Errors.push_back("Schir llvm link module failed.");
           return false;
         }
+        for (auto Fn : cast<mlir::ModuleOp>(Op).getOps<
+                           mlir::LLVM::LLVMFuncOp>())
+          if (Fn.isPrivate() && !Fn.isExternal())
+            PrivateNames.push_back(Fn.getSymName());
       } else {
         Errors.push_back("SchirClang unsupported injected operation: ");
         OpVal.dump();
       }
     }
+    // Set internal linkage only after every declaration is linked.
+    for (llvm::StringRef Name : PrivateNames)
+      if (llvm::Function* F = MainModule.getFunction(Name))
+        F->setLinkage(llvm::GlobalValue::InternalLinkage);
     return true;
   }
 

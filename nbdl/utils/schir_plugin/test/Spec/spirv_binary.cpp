@@ -12,7 +12,7 @@
 // The binary is a private constant returned via a C adapter.
 // LLVM: @"::foo::shaders_get_program.spv" = private constant [{{[0-9]+}} x i32] [i32 119734787,
 // LLVM-SAME: align 4
-// LLVM-LABEL: define void @nbdl_c_3foo19shaders_get_program(ptr %0)
+// LLVM-LABEL: define internal void @nbdl_c_3foo19shaders_get_program(ptr %0)
 
 // SPIRV-DAG: OpEntryPoint Fragment %fs_main "fs_main"
 // SPIRV-DAG: OpEntryPoint Vertex %vs_main "vs_main"

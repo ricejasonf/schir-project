@@ -39,23 +39,23 @@ struct record {
 ; // CHECK-SAME: !nbdl.struct<@"::foo::point", cpp>
 (define-alias point_alias point)
 
-; // CHECK-LABEL: func.func @"::foo::get_x"
+; // CHECK-LABEL: func.func private @"::foo::get_x"
 ; // CHECK-SAME: !nbdl.qual<!nbdl.struct<@"::foo::point", cpp>, lvalue_ref>
 (define-fn get_x ((P : (& point)) (Fn : 'foo::record)) -> ()
   (visit pass_x (get (lift-store P) '.x) Fn)
   (return))
 
 ; // CHECK-LABEL: nbdl.define_match_fn @"::foo::pass_x.match_fn"
-; // CHECK-LABEL: func.func @"::foo::pass_x"
+; // CHECK-LABEL: func.func private @"::foo::pass_x"
 (define-match-fn pass_x (X Fn)
   (visit Fn X))
 
-; // CHECK-LABEL: func.func @"::foo::add_one"
+; // CHECK-LABEL: func.func private @"::foo::add_one"
 (define-fn add_one ((X : (type "i32"))) -> ((type "i32"))
   (with-return K)
   (visit K X))
 
-; // CHECK-LABEL: func.func @not_exported
+; // CHECK-LABEL: func.func private @not_exported
 (define-fn not_exported () -> () (return))
 
 (export-cpp point point_alias get_x pass_x)

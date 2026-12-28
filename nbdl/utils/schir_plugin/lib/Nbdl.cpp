@@ -286,6 +286,7 @@ mlir::func::FuncOp defineSPIRVBinary(mlir::ModuleOp M, mlir::Location Loc,
 
   auto FuncOp = mlir::func::FuncOp::create(
       B, Loc, SymName, B.getFunctionType({}, {ResultT}));
+  FuncOp.setPrivate();
   B.setInsertionPointToStart(FuncOp.addEntryBlock());
   mlir::Value Global = mlir::memref::GetGlobalOp::create(B, Loc, GlobalT,
                                                          GlobalName);

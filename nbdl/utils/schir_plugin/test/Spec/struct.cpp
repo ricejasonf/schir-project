@@ -75,7 +75,7 @@ inline int twice(int X) {
   (member: '.x !auto (init-args: X)))
 
 ; // Construct an object.
-; // CHECK-LABEL: func.func @"::foo::make_int"
+; // CHECK-LABEL: func.func private @"::foo::make_int"
 ; // CHECK: [[INT:%[0-9]+]] = "nbdl.construct"({{%[0-9]+}})
 ; // CHECK-SAME: (i32) -> !nbdl.cpp<"int">
 ; // CHECK-NEXT: "nbdl.return"([[INT]])
@@ -83,7 +83,7 @@ inline int twice(int X) {
   (return (construct 'int 5)))
 
 ; // Lift a constructed struct to a store to use it as the root of a path.
-; // CHECK-LABEL: func.func @"::foo::make_point_y"
+; // CHECK-LABEL: func.func private @"::foo::make_point_y"
 ; // CHECK: [[POINT:%[0-9]+]] = "nbdl.construct"
 ; // CHECK-SAME: -> !nbdl.struct<@"::foo::point", cpp>
 ; // CHECK-NEXT: [[STORE:%[0-9]+]] = "nbdl.lift_store"([[POINT]])
@@ -115,7 +115,7 @@ inline int twice(int X) {
 ; // CHECK-NEXT: "nbdl.cont"([[B]])
 ; // CHECK-NEXT: }) : () -> ()
 ; // CHECK-NEXT: }) : () -> ()
-; // CHECK-LABEL: func.func @segment_b_y
+; // CHECK-LABEL: func.func private @segment_b_y
 ; // CHECK: [[SEG:%[0-9]+]] = "nbdl.construct"(%arg0, %arg1)
 ; // CHECK-SAME: -> !nbdl.struct<@segment_s>
 ; // CHECK-NEXT: [[SEG_STORE:%[0-9]+]] = "nbdl.lift_store"([[SEG]])
@@ -136,7 +136,7 @@ inline int twice(int X) {
 (define-struct typed_i32_s ((X : i32))
   (member: '.x !auto (init-args: X)))
 
-; // CHECK-LABEL: func.func @typed_i32_x
+; // CHECK-LABEL: func.func private @typed_i32_x
 ; // CHECK: "nbdl.get"
 ; // CHECK-SAME: -> !nbdl.store<i32>
 (define-fn typed_i32_x ((X : i32)) -> (i32)
@@ -158,7 +158,7 @@ inline int twice(int X) {
   (match (get (lift-store (construct marked_i32_s X)) '.x)
     (else => (lambda (Y) (return Y)))))
 
-; // CHECK-LABEL: func.func @segment_a(%arg0: !nbdl.struct<@segment_s>)
+; // CHECK-LABEL: func.func private @segment_a(%arg0: !nbdl.struct<@segment_s>)
 ; // CHECK-SAME: -> !nbdl.struct<@vec2_s>
 ; // CHECK: "nbdl.get"
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.struct<@vec2_s>>

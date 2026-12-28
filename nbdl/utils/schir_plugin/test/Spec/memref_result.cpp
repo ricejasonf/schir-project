@@ -12,7 +12,7 @@
 // to the result and arguments. A memref is passed as a pointer to its
 // descriptor (ie nbdl::memref) and a memref result is stored through
 // the result pointer.
-// LLVM-LABEL: define void @nbdl_c_3foo10drop_front(ptr %0, ptr %1, ptr %2)
+// LLVM-LABEL: define internal void @nbdl_c_3foo10drop_front(ptr %0, ptr %1, ptr %2)
 // LLVM-NEXT: [[SRC:%[0-9]+]] = load { ptr, ptr, i64, [1 x i64], [1 x i64] }, ptr %1, align 1
 // LLVM-COUNT-5: extractvalue {{.*}} [[SRC]]
 // LLVM-NEXT: [[COUNT:%[0-9]+]] = load i32, ptr %2, align 1
@@ -21,7 +21,7 @@
 // LLVM-NEXT: ret void
 
 // A function with no results has no result pointer.
-// LLVM-LABEL: define void @nbdl_c_3foo8sum_tail(ptr %0, ptr %1, ptr %2)
+// LLVM-LABEL: define internal void @nbdl_c_3foo8sum_tail(ptr %0, ptr %1, ptr %2)
 // LLVM: call void @"::foo::sum_tail"(
 // LLVM-NEXT: ret void
 
@@ -49,7 +49,7 @@ namespace foo {
 
 ; // Return a view of Src without its first Count elements.
 ; // A memref result is returned to C++ as a nbdl::memref.
-; // CHECK-LABEL: func.func @"::foo::drop_front"
+; // CHECK-LABEL: func.func private @"::foo::drop_front"
 ; // CHECK-SAME: -> memref<?xi32, strided<[?], offset: ?>>
 ; // CHECK: [[VIEW:%[a-z0-9]+]] = memref.subview
 ; // CHECK-NEXT: "nbdl.return"([[VIEW]])
@@ -121,7 +121,7 @@ namespace foo {
   (return))
 
 ; // Use the returned view in a lowered function.
-; // CHECK-LABEL: func.func @"::foo::sum_tail"
+; // CHECK-LABEL: func.func private @"::foo::sum_tail"
 ; // CHECK: [[FN:%[0-9]+]] = "nbdl.func_name"() <{name = @"::foo::drop_front"}>
 ; // CHECK-NEXT: [[TAIL:%[0-9]+]] = "nbdl.visit"([[FN]], %arg0, %arg1)
 ; // CHECK-SAME: -> memref<?xi32, strided<[?], offset: ?>>
@@ -134,7 +134,7 @@ namespace foo {
   (return))
 
 ; // Bind each std::vector to a nbdl::memref to visit the lowered function.
-; // CHECK-LABEL: func.func @"::foo::sum_vector_tail"
+; // CHECK-LABEL: func.func private @"::foo::sum_vector_tail"
 ; // CHECK: [[FN:%[0-9]+]] = "nbdl.func_name"() <{name = @"::foo::sum_tail"}>
 ; // CHECK: "nbdl.visit"([[FN]], {{%[0-9]+}}, {{%arg[0-9]+}}, {{%[0-9]+}})
 ; // CHECK-SAME: <{validCppCrossMap}>

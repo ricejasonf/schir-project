@@ -85,7 +85,7 @@ struct recorder {
     (else => (lambda (S) (assign! Holder S)))))
 
 ; // Lift a variant parameter to a store of its alternatives.
-; // CHECK-LABEL: func.func @"::foo::match_shape_fn"
+; // CHECK-LABEL: func.func private @"::foo::match_shape_fn"
 ; // CHECK: "nbdl.lift_store"(%arg0)
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.struct<@"::foo::circle", cpp>, !nbdl.struct<@"::foo::label", cpp>>
 (define-fn match_shape_fn ((Shape : (!variant circle label))
@@ -94,7 +94,7 @@ struct recorder {
   (return))
 
 ; // Return a variant that is constructed from an alternative.
-; // CHECK-LABEL: func.func @"::foo::make_shape"
+; // CHECK-LABEL: func.func private @"::foo::make_shape"
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.struct<@"::foo::circle", cpp>, !nbdl.struct<@"::foo::label", cpp>>
 (define-fn make_shape ((Radius : 'int)) -> ((!variant circle label))
   (return (construct (!variant circle label) (construct circle Radius))))

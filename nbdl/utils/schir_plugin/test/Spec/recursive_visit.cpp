@@ -93,7 +93,7 @@ struct int_sink {
 ; // N and Acc, but not the closure Fn which is the same in every
 ; // iteration. Expect a continue in place of the recursive visit.
 ; // Inline the closure that writes to Dest.
-; // CHECK-LABEL: func.func @"::foo::sum_to_i32"
+; // CHECK-LABEL: func.func private @"::foo::sum_to_i32"
 ; // CHECK-SAME: (%arg0: i32, %arg1: !llvm.ptr) {
 ; // CHECK-NOT: "nbdl.func_name"() <{name = @sum_down}>
 ; // CHECK-NOT: "nbdl.closure"
@@ -123,7 +123,7 @@ struct int_sink {
 ; // Define a wrapper with the exported name that inlines the match-fn
 ; // with each parameter lifted to a store.
 ; // CHECK-LABEL: @"::foo::sum_down_int.match_fn"(
-; // CHECK-LABEL: func.func @"::foo::sum_down_int"
+; // CHECK-LABEL: func.func private @"::foo::sum_down_int"
 ; // CHECK-SAME: (%arg0: !nbdl.unknown, %arg1: !nbdl.unknown, %arg2: !nbdl.unknown) {
 ; // CHECK-NEXT: [[N:%[0-9]+]] = "nbdl.lift_store"(%arg0) : (!nbdl.unknown) -> !nbdl.store
 ; // CHECK-NEXT: [[ACC:%[0-9]+]] = "nbdl.lift_store"(%arg1) : (!nbdl.unknown) -> !nbdl.store
@@ -138,7 +138,7 @@ struct int_sink {
                         Fn)))
 
 ; // Pass a closure that captures the sink.
-; // CHECK-LABEL: func.func @"::foo::sum_to_int"
+; // CHECK-LABEL: func.func private @"::foo::sum_to_int"
 ; // CHECK-NOT: "nbdl.closure"
 ; // CHECK: "nbdl.loop"({{.*}}) <{fn = @"::foo::sum_down_int.match_fn"}>
 ; // CHECK-NEXT: ^bb0({{%arg[0-9]+}}: !nbdl.store<!nbdl.cpp<"int">>,
@@ -186,7 +186,7 @@ struct int_sink {
 
 ; // Expect no operands for the loop and the continue.
 ; // Inline the closure that writes to Dest.
-; // CHECK-LABEL: func.func @"::foo::count_down_ptr"
+; // CHECK-LABEL: func.func private @"::foo::count_down_ptr"
 ; // CHECK-SAME: (%arg0: !llvm.ptr, %arg1: !llvm.ptr) {
 ; // CHECK-NOT: "nbdl.closure"
 ; // CHECK: [[COUNTER:%[0-9]+]] = "nbdl.lift_store"(%arg0)
@@ -211,7 +211,7 @@ struct int_sink {
 ; // arguments are the loop-carried values. Yield a flag from each branch
 ; // of the scf.if to continue with the values for the next iteration.
 ; // (Expect the lower module before the Nbdl module.)
-; // LOWERED-LABEL: func.func @"::foo::sum_to_i32"
+; // LOWERED-LABEL: func.func private @"::foo::sum_to_i32"
 ; // LOWERED-SAME: (%arg0: i32, %arg1: !llvm.ptr)
 ; // LOWERED-NOT: memref.alloca
 ; // LOWERED: %c0_i32 = arith.constant 0 : i32
@@ -235,7 +235,7 @@ struct int_sink {
 ; // LOWERED-NEXT: }
 ; // LOWERED-NOT: func.call @"::foo::sum_to_i32"
 ; // Yield only the flag from scf.if with nothing loop-carried.
-; // LOWERED-LABEL: func.func @"::foo::count_down_ptr"
+; // LOWERED-LABEL: func.func private @"::foo::count_down_ptr"
 ; // LOWERED-SAME: (%arg0: !llvm.ptr, %arg1: !llvm.ptr)
 ; // LOWERED-NEXT: scf.execute_region {
 ; // LOWERED-NEXT: scf.while : () -> () {
@@ -254,7 +254,7 @@ struct int_sink {
 ; // LOWERED-NEXT: scf.yield
 ; // LOWERED-NEXT: }
 ; // LOWERED-NOT: memref.alloca
-; // LOWERED-LABEL: func.func @"::foo::is_zero_i32"
+; // LOWERED-LABEL: func.func private @"::foo::is_zero_i32"
 }
 }  // namespace foo
 }  // namespace

@@ -63,14 +63,14 @@ struct int_sink {
 
 ; // Give the alias itself to a unit match on an alias of a C++ type
 ; // or a variant_holder.
-; // CHECK-LABEL: func.func @"::foo::same_weight"
+; // CHECK-LABEL: func.func private @"::foo::same_weight"
 ; // CHECK-NOT: "nbdl.match"
 ; // CHECK: "nbdl.return"
 (define-fn same_weight ((W : weight)) -> (weight)
   (match (lift-store W)
     (weight => (lambda (X) (return X)))))
 
-; // CHECK-LABEL: func.func @"::foo::same_message"
+; // CHECK-LABEL: func.func private @"::foo::same_message"
 ; // CHECK-NOT: "nbdl.match"
 ; // CHECK: "nbdl.return"
 (define-fn same_message ((M : message)) -> (message)
@@ -78,7 +78,7 @@ struct int_sink {
     (message => (lambda (X) (return X)))))
 
 ; // Leave a unit match on an alias of a type with a unit match to C++.
-; // CHECK-LABEL: func.func @"::foo::number_kind"
+; // CHECK-LABEL: func.func private @"::foo::number_kind"
 ; // CHECK: "nbdl.match"
 (define-fn number_kind ((N : number) (Sink : 'foo::int_sink)) -> ()
   (match (lift-store N)
@@ -91,7 +91,7 @@ struct int_sink {
 (define-alias feet 'int)
 (define-alias length "std::variant<foo::meters, foo::feet>")
 
-; // CHECK-LABEL: func.func @"::foo::length_kind"
+; // CHECK-LABEL: func.func private @"::foo::length_kind"
 ; // CHECK: "nbdl.match"
 ; // CHECK-NEXT: ^bb0(%{{.*}}: !nbdl.store<!nbdl.struct<@"::foo::meters", cpp>>):
 ; // CHECK: ^bb0(%{{.*}}: !nbdl.store<!nbdl.struct<@"::foo::feet", cpp>>):
@@ -107,14 +107,14 @@ struct int_sink {
   (member: '.b f32 (init-args: B)))
 (define-alias span_s seg_s)
 
-; // LOWER-LABEL: func.func @"::foo::make_span"
+; // LOWER-LABEL: func.func private @"::foo::make_span"
 ; // LOWER-SAME: -> !nbdl.tuple<f32, f32>
 ; // LOWER: "nbdl.tuple_pack"(%arg0, %arg1)
 (define-fn make_span ((A : f32) (B : f32)) -> (span_s)
   (return (construct span_s A B)))
 
 ; // Lower a unit match on an alias of a struct to the identity.
-; // LOWER-LABEL: func.func @"::foo::span_tag"
+; // LOWER-LABEL: func.func private @"::foo::span_tag"
 ; // LOWER-SAME: (%arg0: !nbdl.tuple<f32, f32>, %arg1: i32) -> i32
 ; // LOWER-NEXT: return %arg1 : i32
 ; // Erase the alias definitions from the lowered module.

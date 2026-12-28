@@ -63,21 +63,21 @@ struct empty {};
   (visit Fn (visit F X)))
 
 ; // Visit the result of a visit on a parameter.
-; // CHECK-LABEL: func.func @"::foo::visit_result"
+; // CHECK-LABEL: func.func private @"::foo::visit_result"
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK-LABEL: nbdl.define_match_fn
 (define-match-fn visit_result (F X Fn)
   (visit call_with (visit F X) X Fn))
 
 ; // Visit a member of a parameter.
-; // CHECK-LABEL: func.func @"::foo::get_result"
+; // CHECK-LABEL: func.func private @"::foo::get_result"
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK-LABEL: nbdl.define_match_fn
 (define-match-fn get_result (Store X Fn)
   (visit call_with (get Store '.fn) X Fn))
 
 ; // Visit an alternative of a parameter.
-; // CHECK-LABEL: func.func @"::foo::matched_callee"
+; // CHECK-LABEL: func.func private @"::foo::matched_callee"
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK-LABEL: nbdl.define_match_fn
 (define-match-fn matched_callee (Store X Fn)
@@ -85,7 +85,7 @@ struct empty {};
     (else => (lambda (F) (visit call_with F X Fn)))))
 
 ; // Visit the value of a condition.
-; // CHECK-LABEL: func.func @"::foo::match_if_callee"
+; // CHECK-LABEL: func.func private @"::foo::match_if_callee"
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK-LABEL: nbdl.define_match_fn
 (define-match-fn match_if_callee (F X Fn)
@@ -94,7 +94,7 @@ struct empty {};
     (else (visit Fn X))))
 
 ; // Visit each element of a parameter.
-; // CHECK-LABEL: func.func @"::foo::match_each_callee"
+; // CHECK-LABEL: func.func private @"::foo::match_each_callee"
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK-LABEL: nbdl.define_match_fn
 (define-match-fn match_each_callee (Range X Fn)
@@ -102,7 +102,7 @@ struct empty {};
     (lambda (F) (visit call_with F X Fn))))
 
 ; // Visit a member of a composed store with a key that is not inferred.
-; // CHECK-LABEL: func.func @"::foo::composed_callee"
+; // CHECK-LABEL: func.func private @"::foo::composed_callee"
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK-LABEL: nbdl.define_match_fn
 (define-match-fn composed_callee (Store Key F X Fn)
@@ -135,7 +135,7 @@ struct empty {};
 (define-match-fn start_relay (N K Fn)
   (visit relay N K Fn))
 
-; // CHECK-LABEL: func.func @"::foo::count_relay"
+; // CHECK-LABEL: func.func private @"::foo::count_relay"
 ; // CHECK: "nbdl.loop"({{%[0-9]+}}) <{fn = @relay}>
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK: "nbdl.continue"({{%[0-9]+}}) <{fn = @relay}>
@@ -153,7 +153,7 @@ struct empty {};
     (visit K N)
     (visit count_inner N K Fn)))
 
-; // CHECK-LABEL: func.func @"::foo::count_closure"
+; // CHECK-LABEL: func.func private @"::foo::count_closure"
 ; // CHECK-NOT: "nbdl.closure"
 ; // CHECK: "nbdl.loop"({{%[0-9]+}}) <{fn = @count_outer}>
 ; // CHECK-NOT: "nbdl.loop"
@@ -170,7 +170,7 @@ struct empty {};
     (visit count_with F (visit '|std::minus<int>{}| N '|int{1}|) K Fn)))
 
 ; // Do not carry the name of a function from another module.
-; // CHECK-LABEL: func.func @"::foo::imported_callee"
+; // CHECK-LABEL: func.func private @"::foo::imported_callee"
 ; // CHECK: "nbdl.loop"({{%[0-9]+}}) <{fn = @count_with}>
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK: "nbdl.continue"({{%[0-9]+}}) <{fn = @count_with}>
@@ -178,7 +178,7 @@ struct empty {};
   (visit count_with add_two N finish Fn))
 
 ; // Do not carry a closure with the name of a function.
-; // CHECK-LABEL: func.func @"::foo::imported_callee_closure"
+; // CHECK-LABEL: func.func private @"::foo::imported_callee_closure"
 ; // CHECK-NOT: "nbdl.closure"
 ; // CHECK: "nbdl.loop"({{%[0-9]+}}) <{fn = @count_with}>
 ; // CHECK: "nbdl.continue"({{%[0-9]+}}) <{fn = @count_with}>
@@ -190,7 +190,7 @@ struct empty {};
     (else => (lambda (G) (visit count_with G X finish Fn)))))
 
 ; // Visit a function name from a composed store.
-; // CHECK-LABEL: func.func @"::foo::composed_name"
+; // CHECK-LABEL: func.func private @"::foo::composed_name"
 ; // CHECK: "nbdl.loop"({{%[0-9]+}}) <{fn = @count_with}>
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK: "nbdl.continue"({{%[0-9]+}}) <{fn = @count_with}>

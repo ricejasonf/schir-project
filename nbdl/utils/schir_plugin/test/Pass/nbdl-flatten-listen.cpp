@@ -33,7 +33,7 @@ struct unheard { };
   (listen 'foo::ping (get Root '.count) on_ping))
 
 ; // Replace each listen with a noop of the listener.
-; // CHECK-LABEL: func.func @"::register_listeners"(
+; // CHECK-LABEL: func.func private @"::register_listeners"(
 ; // CHECK-NOT: "nbdl.listen"
 ; // CHECK: [[COUNT:%[0-9]+]] = "nbdl.get"
 ; // CHECK-NEXT: "nbdl.noop"([[COUNT]])
@@ -46,7 +46,7 @@ struct unheard { };
 ; // Call the notify handler of the root type and the message type with
 ; // the root and the message, and erase the call on a handler with no
 ; // listeners.
-; // CHECK-LABEL: func.func @"::send_message"(
+; // CHECK-LABEL: func.func private @"::send_message"(
 ; // CHECK: ^bb0([[PING:%arg[0-9]+]]: !nbdl.store<!nbdl.cpp<"foo::ping">>):
 ; // CHECK-NEXT: [[ROOT:%[0-9]+]] = "nbdl.lift_store"(%arg0)
 ; // CHECK-NEXT: [[ROOT_VAL:%[0-9]+]] = "nbdl.unwrap"([[ROOT]])
@@ -66,7 +66,7 @@ struct unheard { };
   (return))
 
 ; // Call another handler for the same message type on another root type.
-; // CHECK-LABEL: func.func @"::send_other"(
+; // CHECK-LABEL: func.func private @"::send_other"(
 ; // CHECK: func.call @[[OTHER_HANDLER:_NBDLA[0-9]+S[0-9]+]](
 ; // CHECK-SAME: : (!nbdl.qual<!nbdl.struct<@"::other_app", cpp>, lvalue_ref>, !nbdl.cpp<"foo::ping">) -> ()
 (define-fn send_other ((Other : (& other_app)) (Msg : 'foo::ping))
@@ -76,10 +76,10 @@ struct unheard { };
 
 ; // Match the listener path from the root, and visit the listener with
 ; // the node and the message.
-; // CHECK: func.func @[[OTHER_HANDLER]](%arg0: !nbdl.qual<!nbdl.struct<@"::other_app", cpp>, lvalue_ref>,
+; // CHECK: func.func private @[[OTHER_HANDLER]](%arg0: !nbdl.qual<!nbdl.struct<@"::other_app", cpp>, lvalue_ref>,
 ; // CHECK-SAME: %arg1: !nbdl.cpp<"foo::ping">)
 ; // CHECK-SAME: attributes {nbdl.notify_handler}
-; // CHECK: func.func @[[HANDLER]](%arg0: !nbdl.qual<!nbdl.struct<@"::app", cpp>, lvalue_ref>,
+; // CHECK: func.func private @[[HANDLER]](%arg0: !nbdl.qual<!nbdl.struct<@"::app", cpp>, lvalue_ref>,
 ; // CHECK-SAME: %arg1: !nbdl.cpp<"foo::ping">)
 ; // CHECK-SAME: attributes {nbdl.notify_handler}
 ; // CHECK-NEXT: "nbdl.scope"

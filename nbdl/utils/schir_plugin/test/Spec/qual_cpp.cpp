@@ -32,7 +32,7 @@ int read(counter const& C) {
             get_value increment_copy observe observe_copy observe_twice)
 
 ; // Keep the cvref qualifiers of a !cpp parameter type.
-; // CHECK-LABEL: func.func @"::foo::increment"
+; // CHECK-LABEL: func.func private @"::foo::increment"
 ; // CHECK-SAME: (%arg0: !nbdl.qual<!nbdl.cpp<"foo::counter">, lvalue_ref>)
 ; // CHECK: "nbdl.visit"({{%[0-9]+}}, %arg0)
 (define-fn increment ((C : (!cpp "foo::counter&"))) -> ()
@@ -48,14 +48,14 @@ int read(counter const& C) {
   (return))
 
 ; // Return a !cpp result type as written.
-; // CHECK-LABEL: func.func @"::foo::get_count"
+; // CHECK-LABEL: func.func private @"::foo::get_count"
 ; // CHECK-SAME: (%arg0: !nbdl.qual<!nbdl.cpp<"foo::counter">, const, lvalue_ref>)
 ; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"int">>
 (define-fn get_count ((C : (!cpp "foo::counter const&"))) -> ((!cpp 'int))
   (return (visit 'foo::read C)))
 
 ; // Visit a function with a !cpp result type to get its unqualified type.
-; // CHECK-LABEL: func.func @"::foo::get_count_plus_one"
+; // CHECK-LABEL: func.func private @"::foo::get_count_plus_one"
 ; // CHECK: "nbdl.visit"
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 (define-fn get_count_plus_one ((C : (!cpp "foo::counter const&")))
@@ -63,7 +63,7 @@ int read(counter const& C) {
   (return (visit '|std::plus<int>{}| (visit get_count C) 1)))
 
 ; // Lift a !cpp parameter to a store of its unqualified type.
-; // CHECK-LABEL: func.func @"::foo::get_value"
+; // CHECK-LABEL: func.func private @"::foo::get_value"
 ; // CHECK: "nbdl.lift_store"(%arg0)
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"foo::counter">>
 (define-fn get_value ((C : (!cpp "foo::counter const&"))) -> ('int)
@@ -71,7 +71,7 @@ int read(counter const& C) {
     (else => (lambda (V) (return V)))))
 
 ; // Pass a plain C++ value and a store to reference parameters.
-; // CHECK-LABEL: func.func @"::foo::increment_copy"
+; // CHECK-LABEL: func.func private @"::foo::increment_copy"
 ; // CHECK: [[CAST:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
 ; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"foo::counter">, lvalue_ref>
 ; // CHECK-NEXT: func.call @"::foo::increment"([[CAST]])
@@ -87,7 +87,7 @@ int read(counter const& C) {
   (return (visit get_count C)))
 
 ; // Pass a value without mut! to const reference and value parameters.
-; // CHECK-LABEL: func.func @"::foo::observe_twice"
+; // CHECK-LABEL: func.func private @"::foo::observe_twice"
 ; // CHECK: [[REF:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
 ; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"foo::counter">, const, lvalue_ref>
 ; // CHECK-NEXT: func.call @"::foo::observe"([[REF]])

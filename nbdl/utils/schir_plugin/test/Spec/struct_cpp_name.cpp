@@ -72,7 +72,7 @@ auto identity(auto const& X) { return X; }
   (return (get (lift-store P) '.x)))
 
 ; // Pass a struct named by its C++ name to a parameter of its type.
-; // CHECK-LABEL: func.func @"::foo::get_x_by_name"
+; // CHECK-LABEL: func.func private @"::foo::get_x_by_name"
 ; // CHECK-SAME: (%arg0: !nbdl.struct<@"::foo::point", cpp>)
 ; // CHECK: "nbdl.visit"({{%[0-9]+}}, %arg0)
 (define-fn get_x_by_name ((P : 'foo::point)) -> ('int)
@@ -83,20 +83,20 @@ auto identity(auto const& X) { return X; }
   (return))
 
 ; // Keep the qualifiers of a C++ name.
-; // CHECK-LABEL: func.func @"::foo::set_x_by_name"
+; // CHECK-LABEL: func.func private @"::foo::set_x_by_name"
 ; // CHECK-SAME: (%arg0: !nbdl.qual<!nbdl.struct<@"::foo::point", cpp>, lvalue_ref>
 (define-fn set_x_by_name ((P : (!cpp "foo::point&")) (X : 'int)) -> ()
   (visit set_x (mut! P) X)
   (return))
 
-; // CHECK-LABEL: func.func @"::foo::match_by_struct"
+; // CHECK-LABEL: func.func private @"::foo::match_by_struct"
 ; // CHECK-NOT: "nbdl.match"
 ; // CHECK: "nbdl.return"
 (define-fn match_by_struct ((P : 'foo::point)) -> ('int)
   (match (lift-store P)
     (point => (lambda (P) (return (get P '.y))))))
 
-; // CHECK-LABEL: func.func @"::foo::match_by_name"
+; // CHECK-LABEL: func.func private @"::foo::match_by_name"
 ; // CHECK-NOT: "nbdl.match"
 ; // CHECK: "nbdl.return"
 (define-fn match_by_name ((P : point)) -> ('int)
@@ -104,11 +104,11 @@ auto identity(auto const& X) { return X; }
     ('foo::point => (lambda (P) (return (get P '.y))))))
 
 ; // Infer the alternative that a named overload leaves for the last one.
-; // CHECK-LABEL: func.func @"::foo::match_shape"
+; // CHECK-LABEL: func.func private @"::foo::match_shape"
 ; // CHECK: ^bb0(%{{.*}}: !nbdl.store<!nbdl.struct<@"::foo::point", cpp>>):
 ; // CHECK: ^bb0(%{{.*}}: !nbdl.store<!nbdl.struct<@"::foo::circle", cpp>>):
 ; // CHECK-NOT: ^bb0
-; // CHECK-LABEL: func.func @"::foo::match_raw_shape"
+; // CHECK-LABEL: func.func private @"::foo::match_raw_shape"
 (define-fn match_shape ((S : "std::variant<foo::point, foo::circle>")
                         (Sink : 'foo::int_sink)) -> ()
   (match (lift-store S)
@@ -125,7 +125,7 @@ auto identity(auto const& X) { return X; }
   (return))
 
 ; // Match with a key on an alias named by its C++ name.
-; // CHECK-LABEL: func.func @"::foo::get_number"
+; // CHECK-LABEL: func.func private @"::foo::get_number"
 ; // CHECK-SAME: (%arg0: !nbdl.struct<@"::foo::numbers", cpp>
 ; // CHECK: "nbdl.match"
 (define-fn get_number ((N : 'foo::numbers) (K : 'int)
@@ -136,14 +136,14 @@ auto identity(auto const& X) { return X; }
   (return))
 
 ; // Map the result of a C++ function.
-; // CHECK-LABEL: func.func @"::foo::return_from_cpp"
+; // CHECK-LABEL: func.func private @"::foo::return_from_cpp"
 ; // CHECK: -> !nbdl.struct<@"::foo::point", cpp>
 ; // CHECK: "nbdl.return"
 (define-fn return_from_cpp ((P : point)) -> (point)
   (return (visit 'foo::identity P)))
 
 ; // Map the type of a C++ expression.
-; // CHECK-LABEL: func.func @"::foo::return_constexpr"
+; // CHECK-LABEL: func.func private @"::foo::return_constexpr"
 ; // CHECK: "nbdl.constexpr"
 ; // CHECK-SAME: -> !nbdl.struct<@"::foo::circle", cpp>
 (define-fn return_constexpr () -> (circle)

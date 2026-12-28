@@ -109,7 +109,7 @@ namespace foo {
 ; // Inline the closure that adds to Dest.
 ; // (Skip the lower module.)
 ; // CHECK-LABEL: @count_up(
-; // CHECK-LABEL: func.func @"::foo::count_up_then_sum"(%arg0: !llvm.ptr, %arg1: !llvm.ptr) {
+; // CHECK-LABEL: func.func private @"::foo::count_up_then_sum"(%arg0: !llvm.ptr, %arg1: !llvm.ptr) {
 ; // CHECK-NOT: "nbdl.closure"
 ; // CHECK: "nbdl.loop"({{%[0-9]+}}) <{fn = @count_up}> ({
 ; // CHECK-NEXT: ^bb0([[OUTER_N:%arg[0-9]+]]: !nbdl.store<i32>):
@@ -132,7 +132,7 @@ namespace foo {
 
 ; // Run a loop for each element of the memref.
 ; // Create the closure within the body of match_each.
-; // CHECK-LABEL: func.func @"::foo::sum_each"({{.*}}, %arg1: !llvm.ptr) {
+; // CHECK-LABEL: func.func private @"::foo::sum_each"({{.*}}, %arg1: !llvm.ptr) {
 ; // CHECK-NOT: "nbdl.closure"
 ; // CHECK: "nbdl.match_each"
 ; // CHECK-NEXT: ^bb0([[X:%arg[0-9]+]]: !nbdl.store<i32>):
@@ -153,7 +153,7 @@ namespace foo {
 ; // iteration arguments so no memory is allocated for either loop.
 ; // Let the inner loop also yield the flag and values of the outer loop
 ; // as results so the outer loop ends with them.
-; // LOWERED-LABEL: func.func @"::foo::count_up_then_sum"
+; // LOWERED-LABEL: func.func private @"::foo::count_up_then_sum"
 ; // LOWERED-NOT: memref.alloca
 ; // LOWERED: scf.while ([[OUTER_N:%.+]] = %c0_i32) : (i32) -> i32 {
 ; // LOWERED-NEXT: [[DONE:%.+]] = func.call @"::foo::dec_is_zero_i32"(%arg0)
@@ -183,7 +183,7 @@ namespace foo {
 ; // LOWERED-NEXT: }
 ; // LOWERED-NEXT: scf.condition([[OUTER_IF]]#0) [[OUTER_IF]]#1 : i32
 ; // LOWERED-NOT: memref.alloca
-; // LOWERED-LABEL: func.func @"::foo::sum_each"
+; // LOWERED-LABEL: func.func private @"::foo::sum_each"
 ; // LOWERED-NOT: memref.alloca
 ; // LOWERED: scf.for
 ; // LOWERED-NEXT: [[X:%.+]] = memref.load %arg0
@@ -191,7 +191,7 @@ namespace foo {
 ; // LOWERED-NEXT: scf.while ({{%.+}} = [[X]], {{%.+}} = [[ZERO]])
 ; // LOWERED-SAME: : (i32, i32) -> (i32, i32) {
 ; // LOWERED-NOT: memref.alloca
-; // LOWERED-LABEL: func.func @"::foo::is_zero_i32"
+; // LOWERED-LABEL: func.func private @"::foo::is_zero_i32"
 }
 }  // namespace foo
 }  // namespace

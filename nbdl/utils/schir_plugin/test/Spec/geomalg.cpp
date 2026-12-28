@@ -42,14 +42,14 @@ namespace foo {
 
   ; // Functions with geomalg operations exported to C are lowered to LLVM
   ; // by the lowering pass registered by (nbdl spec geomalg).
-  ; // CHECK-LABEL: func.func @"::foo::test_dot"
+  ; // CHECK-LABEL: func.func private @"::foo::test_dot"
   ; // CHECK-SAME: -> !geomalg.blade<0>
   ; // CHECK: "geomalg.dot"
   ; // CHECK: "nbdl.return"
   (define-fn test_dot ((A : !vec3) (B : !vec3)) -> (!nbdl.unknown)
     (return (dot A B)))
 
-  ; // CHECK-LABEL: func.func @"::foo::test_add"
+  ; // CHECK-LABEL: func.func private @"::foo::test_add"
   ; // CHECK-SAME: -> !geomalg.multivector<<1>, <2>, <4>>
   ; // CHECK: "geomalg.expand"
   ; // CHECK: "nbdl.return"
@@ -69,7 +69,7 @@ namespace foo {
 
   ; // The trivector term of the reflection is
   ; // simplified away before the result type is inferred.
-  ; // CHECK-LABEL: func.func @test_reflect
+  ; // CHECK-LABEL: func.func private @test_reflect
   ; // CHECK-SAME: -> !geomalg.multivector<<1>, <2>, <4>>
   ; // CHECK-NOT: "geomalg.vprod"
   ; // CHECK: "nbdl.return"
@@ -116,7 +116,7 @@ namespace foo {
 
   ; // The result types of functions defined with define-fn are inferred
   ; // by the geomalg-expand pass registered by (nbdl spec geomalg).
-  ; // CHECK-LABEL: func.func @add_vec3(
+  ; // CHECK-LABEL: func.func private @add_vec3(
   ; // CHECK-SAME: -> !geomalg.multivector<<1>, <2>, <4>>
   ; // CHECK: "geomalg.expand"
   ; // CHECK: "nbdl.return"
@@ -125,7 +125,7 @@ namespace foo {
     (return (sum A B)))
 
   ; // A !geomalg.unknown value may be returned as a placeholder.
-  ; // CHECK-LABEL: func.func @reflect_vec3(
+  ; // CHECK-LABEL: func.func private @reflect_vec3(
   ; // CHECK-SAME: -> !geomalg.multivector<<1>, <2>, <4>>
   ; // CHECK-NOT: "geomalg.vprod"
   ; // CHECK: "nbdl.return"
@@ -135,7 +135,7 @@ namespace foo {
 
   ; // The result types of visits are inferred from the inferred
   ; // result types of the callees.
-  ; // CHECK-LABEL: func.func @dot_sums(
+  ; // CHECK-LABEL: func.func private @dot_sums(
   ; // CHECK-SAME: -> !geomalg.blade<0>
   ; // CHECK: [[SUM1:%[0-9]+]] = "nbdl.visit"
   ; // CHECK-SAME: -> !geomalg.multivector<<1>, <2>, <4>>
@@ -149,7 +149,7 @@ namespace foo {
 
   ; // An expr binds the results of visits for use with geomalg operations.
   ; // The operands are !nbdl.unknown until the visits are inferred.
-  ; // CHECK-LABEL: func.func @dot_sum_expr(
+  ; // CHECK-LABEL: func.func private @dot_sum_expr(
   ; // CHECK-SAME: -> !geomalg.blade<0>
   ; // CHECK: [[SUM:%[0-9]+]] = "nbdl.visit"
   ; // CHECK-SAME: -> !geomalg.multivector<<1>, <2>, <4>>
@@ -163,7 +163,7 @@ namespace foo {
 
   ; // The result type of a geomalg operation with a !nbdl.unknown
   ; // operand is inferred once the operand type is inferred.
-  ; // CHECK-LABEL: func.func @sum_sum_expr(
+  ; // CHECK-LABEL: func.func private @sum_sum_expr(
   ; // CHECK-SAME: -> !geomalg.multivector<<1>, <2>, <4>>
   ; // CHECK: [[SUM:%[0-9]+]] = "nbdl.visit"
   ; // CHECK-SAME: -> !geomalg.multivector<<1>, <2>, <4>>
@@ -176,7 +176,7 @@ namespace foo {
 
   ; // A value narrowed by simplification is widened
   ; // to keep the explicit result type of the function.
-  ; // CHECK-LABEL: func.func @"::foo::cancel_vec3"
+  ; // CHECK-LABEL: func.func private @"::foo::cancel_vec3"
   ; // CHECK-SAME: -> !geomalg.multivector<<1>, <2>, <4>>
   ; // CHECK-COUNT-3: "geomalg.blade"() <{coefficient = 0.0
   ; // CHECK-NEXT: [[SUM:%[0-9]+]] = "geomalg.sum"

@@ -52,7 +52,7 @@ namespace foo {
                              (result-types: f32)))))
 
 ; // Construct a struct from the members of its definition.
-; // CHECK-LABEL: func.func @"::foo::make_particle"
+; // CHECK-LABEL: func.func private @"::foo::make_particle"
 ; // CHECK-SAME: (%arg0: i32, %arg1: vector<3xf32>, %arg2: f32)
 ; // CHECK-SAME: -> !nbdl.tuple<i32, vector<3xf32>, f32, !nbdl.tuple<i32>, f32>
 ; // CHECK: [[COUNT:%[0-9]+]] = "nbdl.tuple_pack"(%arg0)
@@ -65,7 +65,7 @@ namespace foo {
   (return (construct particle_s Id Pos Weight)))
 
 ; // Get a member of a struct passed between lowered functions.
-; // CHECK-LABEL: func.func @"::foo::particle_pos"
+; // CHECK-LABEL: func.func private @"::foo::particle_pos"
 ; // CHECK-SAME: (%arg0: !nbdl.tuple<i32, vector<3xf32>, f32, !nbdl.tuple<i32>, f32>)
 ; // CHECK: [[POS:%[0-9]+]] = "nbdl.tuple_extract"(%arg0) <{index = 1 : i64}>
 ; // CHECK-NEXT: return [[POS]] : vector<3xf32>
@@ -73,7 +73,7 @@ namespace foo {
   (match (get (lift-store P) '.pos)
     (else => (lambda (Pos) (return Pos)))))
 
-; // CHECK-LABEL: func.func @"::foo::particle_count"
+; // CHECK-LABEL: func.func private @"::foo::particle_count"
 ; // CHECK: [[COUNT:%[0-9]+]] = "nbdl.tuple_extract"(%arg0) <{index = 3 : i64}>
 ; // CHECK-NEXT: [[N:%[0-9]+]] = "nbdl.tuple_extract"([[COUNT]]) <{index = 0 : i64}>
 ; // CHECK-NEXT: return [[N]] : i32
@@ -115,7 +115,7 @@ namespace foo {
              (result-types:))
   (return))
 
-; // CHECK-LABEL: func.func @"::foo::copy_first"
+; // CHECK-LABEL: func.func private @"::foo::copy_first"
 ; // CHECK-SAME: (%arg0: !nbdl.tuple<memref<?xf32, strided<[?], offset: ?>>, memref<?xf32, strided<[?], offset: ?>>>)
 (define-fn copy_first ((B : buffers_s)) -> ()
   (match (lift-store B)

@@ -109,7 +109,7 @@ struct int_sink {
 ; // Inline the closure that writes to Dest.
 ; // (Skip the lower module.)
 ; // CHECK-LABEL: @is_odd(
-; // CHECK-LABEL: func.func @"::foo::is_even_i32"
+; // CHECK-LABEL: func.func private @"::foo::is_even_i32"
 ; // CHECK-NOT: fn = @is_odd
 ; // CHECK-NOT: "nbdl.closure"
 ; // CHECK: "nbdl.loop"({{%[0-9]+}}) <{fn = @is_even}> ({
@@ -148,7 +148,7 @@ struct int_sink {
 ; // sum_down which is within it.
 ; // CHECK-LABEL: @repeat_sum(
 ; // CHECK: "nbdl.closure"
-; // CHECK-LABEL: func.func @"::foo::repeat_sum_i32"
+; // CHECK-LABEL: func.func private @"::foo::repeat_sum_i32"
 ; // CHECK-NOT: "nbdl.closure"
 ; // CHECK: "nbdl.loop"({{%[0-9]+}}) <{fn = @repeat_sum}> ({
 ; // CHECK-NEXT: ^bb0([[ACC:%arg[0-9]+]]: !nbdl.store<i32>):
@@ -197,10 +197,10 @@ struct int_sink {
 ; // Continue the outer loop from the inner loop by exiting the inner loop
 ; // with the flag and values of the outer loop as its results.
 ; // (Expect the lower module before the Nbdl module.)
-; // LOWERED-LABEL: func.func @"::foo::is_even_i32"
+; // LOWERED-LABEL: func.func private @"::foo::is_even_i32"
 ; // LOWERED: scf.while ({{%.+}} = %arg0) : (i32) -> i32 {
 ; // LOWERED-NOT: scf.while
-; // LOWERED-LABEL: func.func @"::foo::repeat_sum_i32"
+; // LOWERED-LABEL: func.func private @"::foo::repeat_sum_i32"
 ; // LOWERED: scf.while ([[ACC:%.+]] = %c0_i32) : (i32) -> i32 {
 ; // LOWERED: [[INNER:%.+]]:4 = scf.while ([[N:%.+]] = %c4_i32, [[INNER_ACC:%.+]] = [[ACC]])
 ; // LOWERED-SAME: : (i32, i32) -> (i32, i32, i1, i32) {
@@ -210,7 +210,7 @@ struct int_sink {
 ; // LOWERED-NEXT: scf.yield [[FALSE]], [[N]], [[INNER_ACC]], [[TRUE]], [[INNER_ACC]] : i1, i32, i32, i1, i32
 ; // LOWERED: scf.yield [[INNER]]#2, [[INNER]]#3 : i1, i32
 ; // LOWERED-NOT: memref.alloca
-; // LOWERED-LABEL: func.func @"::foo::is_zero_i32"
+; // LOWERED-LABEL: func.func private @"::foo::is_zero_i32"
 }
 }  // namespace foo
 }  // namespace

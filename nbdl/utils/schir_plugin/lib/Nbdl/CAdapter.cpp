@@ -30,6 +30,7 @@ using llvm::isa;
 namespace {
 // Create a portable adapter for each function marked with the nbdl.c_adapter
 // attribute.
+// Give the adapter the visibility of the function.
 //  llvm.func @nbdl_c_3foo4name(%result: !llvm.ptr, %arg_0: !llvm.ptr, ...) {
 //    %0 = llvm.load %arg_0 : !llvm.ptr -> T0
 //    ...
@@ -84,6 +85,7 @@ public:
     mlir::OpBuilder B(Fn);
     B.setInsertionPointAfter(Fn);
     auto Adapter = LLVM::LLVMFuncOp::create(B, Loc, Name, AdapterT);
+    Adapter.setVisibility(Fn.getVisibility());
     mlir::Block* Entry = Adapter.addEntryBlock(B);
     B.setInsertionPointToStart(Entry);
 

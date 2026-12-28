@@ -97,7 +97,7 @@ namespace user {
 
 ; // Declare only the C function in the lowered module.
 ; // CHECK-NOT: sub_i32_cpp
-; // CHECK-DAG: func.func @"::user::lowered_visit"
+; // CHECK-DAG: func.func private @"::user::lowered_visit"
 ; // CHECK-DAG: call @"::owner::sub_i32"
 ; // CHECK-DAG: func.func private @"::owner::sub_i32"(i32, i32) -> i32
 ; // CHECK-NOT: sub_i32_cpp

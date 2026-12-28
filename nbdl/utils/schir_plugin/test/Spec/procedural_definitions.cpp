@@ -45,7 +45,7 @@ namespace foo {
            Keys Params))))
 
 ; // Define a function with parameter types from a runtime list.
-; // CHECK-LABEL: func.func @"::foo::proc_sum"
+; // CHECK-LABEL: func.func private @"::foo::proc_sum"
 ; // CHECK-SAME: (%arg0: !nbdl.cpp<"int">, %arg1: !nbdl.cpp<"int">)
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 (define Sum
@@ -57,7 +57,7 @@ namespace foo {
 ; // Expect no store for the unused parameter.
 ; // CHECK-LABEL: nbdl.define_match_fn @"::foo::proc_second.match_fn"
 ; // CHECK-SAME: (%arg0: !nbdl.store, %arg1: !nbdl.store, %arg2: !nbdl.store)
-; // CHECK-LABEL: func.func @"::foo::proc_second"
+; // CHECK-LABEL: func.func private @"::foo::proc_second"
 ; // CHECK-SAME: (%arg0: !nbdl.unknown, %arg1: !nbdl.unknown, %arg2: !nbdl.unknown)
 ; // CHECK-COUNT-2: "nbdl.lift_store"
 (define Second

@@ -450,7 +450,7 @@
         ((emit-cpp Module define-llvm-wrapper) FuncOp)
         (write-lexer
           (string-append
-            "inline constexpr ::std::array<::nbdl::shader_entry, "
+            "[[maybe_unused]] constexpr ::std::array<::nbdl::shader_entry, "
             (number->string (length Rows)) "> "
             (symbol->string Name) "_entries = {{"
             (string-join Rows ", ") "}};"))

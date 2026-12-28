@@ -80,14 +80,14 @@ inline bool is_odd(int X) {
 (define-alias holder_alias holder_s)
 
 ; // Get a member of an incomplete struct without Clang.
-; // CHECK-LABEL: func.func @"::foo::holder_v"
+; // CHECK-LABEL: func.func private @"::foo::holder_v"
 ; // CHECK: "nbdl.get"
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">>
 (define-fn holder_v ((H : holder_s)) -> ((!cpp 'int))
   (match (get (lift-store H) '.v)
     (else => (lambda (V) (return V)))))
 
-; // CHECK-LABEL: func.func @"::foo::outer_v"
+; // CHECK-LABEL: func.func private @"::foo::outer_v"
 (define-fn outer_v ((O : outer_s)) -> ((!cpp 'int))
   (match (get (get (lift-store O) '.h) '.x)
     (else => (lambda (X) (return X)))))

@@ -180,9 +180,6 @@
     ;; Return QualName, the name qualified with its C++ namespace, for an
     ;; exported name so it is distinct from the names exported by other
     ;; modules.
-    ;; TODO We assume a single translation unit. To support multiple
-    ;;      translation units, we need to properly handle the external
-    ;;      linkage of lowered functions and anonymous namespaces.
     (define (%export-sym-name Name QualName Kind)
       (cond
         ((null? (%export-kinds Name)) (%internal-name Name))
@@ -317,6 +314,8 @@
 
     ;; Create the ops of the module's definitions and process exports.
     ;; Return the module and start a new one (even if finalizing fails.)
+    ;; NOTE: This is not intended as an end user interface.
+    ;;       TODO Remove explicit use in tests if possible.
     (define (finalize-module)
       (when %library
         (error "define-nbdl-library already calls finalize-module"))
@@ -944,8 +943,8 @@
           (lambda (SymName)
             (apply %create-func Loc SymName (list (SelfTypeProc)) '() BodyProc
                    (if (exported-as? StructName 'cpp)
-                     (%library-export-attrs StructName)
-                     '()))))))
+                     (%linkage-attrs StructName)
+                     (%internal-linkage-attrs)))))))
 
     ;; Return whether the member Key has an init-store hook and raise an
     ;; error if it has more than one.
@@ -1936,7 +1935,8 @@
         Name
         'match-fn-wrapper
         (lambda (WrapperName)
-          (%create-func
+          (apply
+            %create-func
             Loc
             WrapperName
             (make-list ArgCount !nbdl.unknown)
@@ -1947,7 +1947,8 @@
                 (cons (%single-expr+ Loc MatchFn)
                       (map (lambda (Arg)
                              (%single-expr Loc (lift-store-aux Loc Arg)))
-                           Args)))))))
+                           Args))))
+            (%internal-linkage-attrs))))
       MatchFn)
 
     ;; Define a generic function to receive a matched set of parameters.
@@ -2060,7 +2061,7 @@
                    (map Lift (ArgTypesProc))
                    (map Lift (ResultTypesProc))
                    BodyProc
-                   (%library-export-attrs (%name->symbol Name)))))))
+                   (%linkage-attrs (%name->symbol Name)))))))
 
     ;; Create a func.func named SymName whose body calls BodyProc with its
     ;; parameters of the types ArgTypes.
@@ -2427,14 +2428,19 @@
         (set! export-shader-names ShaderNames)
         (set! %write-lower-module? WriteLower?)))
 
-    ;; Get the attributes that say how the function Name of a library is
-    ;; exported to other translation units.
-    (define (%library-export-attrs Name)
+    ;; Get the attributes of a function with internal linkage.
+    (define (%internal-linkage-attrs)
+      (list (list "sym_visibility" (string-attr "private"))))
+
+    ;; Get the attributes that say how the function Name is exported to
+    ;; other translation units.
+    ;; Give it internal linkage unless a library exports it.
+    (define (%linkage-attrs Name)
       (cond
-        ((not %library) '())
+        ((not %library) (%internal-linkage-attrs))
         ((exported-as? Name 'cpp) (list (list "nbdl.export_cpp" (unit-attr))))
         ((exported-as? Name 'c) (list (list "nbdl.export_c" (unit-attr))))
-        (else '())))
+        (else (%internal-linkage-attrs))))
 
     ;; Start the body of the library Name.
     ;; Load its module unless it is being built.

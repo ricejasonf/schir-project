@@ -74,7 +74,7 @@ namespace foo {
 (import (nbdl spec))
 
 ; // CHECK: module @_NBDL {
-; // CHECK-LABEL: func.func @"::foo::send"(
+; // CHECK-LABEL: func.func private @"::foo::send"(
 ; // CHECK: call @_NBDLA{{[0-9]+S[0-9]+}}({{.*}}, !nbdl.cpp<"foo::ping">)
 ; // CHECK: call @_NBDLA{{[0-9]+S[0-9]+}}({{.*}}, !nbdl.cpp<"foo::pong">)
 (export-cpp app send)

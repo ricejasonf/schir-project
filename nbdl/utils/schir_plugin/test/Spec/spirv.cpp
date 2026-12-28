@@ -57,11 +57,11 @@ namespace foo {
 
 ; // Lower each function once regardless of how many modules it is copied to.
 ; // CHECK-LABEL: module @nbdl_spec_lower_module
-; // CHECK: func.func @"::foo::add_i32"(%arg0: i32, %arg1: i32) -> i32 {
+; // CHECK: func.func private @"::foo::add_i32"(%arg0: i32, %arg1: i32) -> i32 {
 ; // CHECK-NEXT: arith.addi
-; // CHECK-NOT: func.func @"::foo::add_i32"
-; // CHECK: func.func @"::foo::scale_f32"
-; // CHECK-NOT: func.func @"::foo::add_i32"
+; // CHECK-NOT: func.func private @"::foo::add_i32"
+; // CHECK: func.func private @"::foo::scale_f32"
+; // CHECK-NOT: func.func private @"::foo::add_i32"
 
 ; // Copy the functions exported to a shader into a spirv.module for Vulkan.
 ; // CHECK-LABEL: module @nbdl_spec_spirv_module

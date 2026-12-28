@@ -41,7 +41,7 @@ int read(counter const& C) {
   (member: '.counter 'foo::counter (init-args:)))
 
 ; // Keep the cvref qualifiers of a struct parameter type.
-; // CHECK-LABEL: func.func @"::foo::increment_tally"
+; // CHECK-LABEL: func.func private @"::foo::increment_tally"
 ; // CHECK-SAME: (%arg0: !nbdl.qual<!nbdl.struct<@"::foo::tally", cpp>, lvalue_ref>)
 ; // CHECK: "nbdl.lift_store"(%arg0)
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.struct<@"::foo::tally", cpp>>
@@ -50,7 +50,7 @@ int read(counter const& C) {
   (return))
 
 ; // Pass a reference parameter to a reference parameter.
-; // CHECK-LABEL: func.func @"::foo::increment_tally_twice"
+; // CHECK-LABEL: func.func private @"::foo::increment_tally_twice"
 ; // CHECK-NOT: nbdl.cast_arg
 ; // CHECK: func.call @"::foo::increment_tally"(%arg0)
 ; // CHECK: func.call @"::foo::increment_tally"(%arg0)
@@ -59,13 +59,13 @@ int read(counter const& C) {
   (visit increment_tally (mut! T))
   (return))
 
-; // CHECK-LABEL: func.func @"::foo::read_tally"
+; // CHECK-LABEL: func.func private @"::foo::read_tally"
 ; // CHECK-SAME: (%arg0: !nbdl.qual<!nbdl.struct<@"::foo::tally", cpp>, const, lvalue_ref>)
 (define-fn read_tally ((T : (const& tally))) -> ('int)
   (return (visit get_count (get (lift-store T) '.counter))))
 
 ; // Pass a struct to reference parameters of its qualified type.
-; // CHECK-LABEL: func.func @"::foo::tally_count"
+; // CHECK-LABEL: func.func private @"::foo::tally_count"
 ; // CHECK: [[REF:%[0-9]+]] = "nbdl.cast_arg"(%arg0)
 ; // CHECK-SAME: (!nbdl.struct<@"::foo::tally", cpp>)
 ; // CHECK-SAME: -> !nbdl.qual<!nbdl.struct<@"::foo::tally", cpp>, lvalue_ref>
@@ -81,7 +81,7 @@ int read(counter const& C) {
   (return (visit read_tally T)))
 
 ; // Copy a reference parameter to a value parameter.
-; // CHECK-LABEL: func.func @"::foo::copy_tally_count"
+; // CHECK-LABEL: func.func private @"::foo::copy_tally_count"
 ; // CHECK: "nbdl.visit"(%{{[0-9]+}}, %arg0)
 ; // CHECK-SAME: (!nbdl.func_name<@"::foo::tally_count">,
 ; // CHECK-SAME: !nbdl.qual<!nbdl.struct<@"::foo::tally", cpp>, lvalue_ref>)

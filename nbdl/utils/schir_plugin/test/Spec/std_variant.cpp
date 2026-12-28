@@ -50,7 +50,7 @@ inline int variant_value(int_variant_t const& V) { return std::get<0>(V); }
             auto_lifted)
 
 ; // Keep a std::variant as the single alternative of its lifted store.
-; // CHECK-LABEL: func.func @"::foo::match_lifted"
+; // CHECK-LABEL: func.func private @"::foo::match_lifted"
 ; // CHECK: "nbdl.lift_store"
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"std::variant<int>">>
 (define-fn match_lifted ((Sink : 'foo::int_sum) (V : 'foo::int_variant_t))
@@ -60,7 +60,7 @@ inline int variant_value(int_variant_t const& V) { return std::get<0>(V); }
   (return))
 
 ; // Keep a nested std::variant whose leaves are one type.
-; // CHECK-LABEL: func.func @"::foo::match_nested"
+; // CHECK-LABEL: func.func private @"::foo::match_nested"
 ; // CHECK: "nbdl.lift_store"
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"std::variant<int,
 ; // CHECK-SAME: std::variant<int>{{ ?}}>">>
@@ -75,7 +75,7 @@ inline int variant_value(int_variant_t const& V) { return std::get<0>(V); }
   (return (visit 'variant_value (lift-store V))))
 
 ; // Get a std::variant member as a store of the variant.
-; // CHECK-LABEL: func.func @"::foo::match_member"
+; // CHECK-LABEL: func.func private @"::foo::match_member"
 ; // CHECK: "nbdl.get"
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"std::variant<int>">>
 (define-fn match_member ((Sink : 'foo::int_sum) (H : 'foo::int_holder))
@@ -94,7 +94,7 @@ inline int variant_value(int_variant_t const& V) { return std::get<0>(V); }
   (return))
 
 ; // Infer the std::variant itself from its lifted store.
-; // CHECK-LABEL: func.func @"::foo::auto_lifted"
+; // CHECK-LABEL: func.func private @"::foo::auto_lifted"
 ; // CHECK: "nbdl.construct"
 ; // CHECK-SAME: -> !nbdl.cpp<"std::variant<int>">
 (define-fn auto_lifted ((V : 'foo::int_variant_t)) -> (!nbdl.unknown)

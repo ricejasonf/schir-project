@@ -69,6 +69,11 @@ inline constexpr llvm::StringLiteral ExportCppAttrName =
 inline constexpr llvm::StringLiteral ExportCAttrName =
   "nbdl.export_c";
 
+// Return true if a function is a private definition.
+inline bool hasInternalLinkage(mlir::func::FuncOp Fn) {
+  return Fn.isPrivate() && !Fn.isExternal();
+}
+
 // Mark a copy of a definition that another module owns.
 inline constexpr llvm::StringLiteral ImportedAttrName =
   "nbdl.imported";

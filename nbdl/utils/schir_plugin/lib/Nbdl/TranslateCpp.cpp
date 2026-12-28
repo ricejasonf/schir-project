@@ -222,9 +222,11 @@ protected:
     return (Back.empty()) ? Front : Back;
   }
 
-  // Write inline unless other translation units link to the function.
-  void WriteInline(FuncOp Op) {
-    if (!Op->hasAttr(nbdl_spec::ExportCppAttrName))
+  // Write the linkage specifier of a function.
+  void WriteLinkage(FuncOp Op) {
+    if (hasInternalLinkage(Op))
+      OS << "[[maybe_unused]] static ";
+    else if (!Op->hasAttr(nbdl_spec::ExportCppAttrName))
       OS << "inline ";
   }
 
@@ -999,7 +1001,7 @@ private:
     mlir::Region& Body = Op.getBody();
 
     // Write the return type.
-    WriteInline(Op);
+    WriteLinkage(Op);
     if (FT.getNumResults() == 0) {
       OS << "void";
     } else {
@@ -1027,10 +1029,10 @@ private:
   }
 
   // Declare a normal function.
-  //  inline R name(T...);
+  //  [[maybe_unused]] static R name(T...);
   void WriteNormalFuncDecl(FuncOp Op, llvm::StringRef Name) {
     mlir::FunctionType FT = Op.getFunctionType();
-    WriteInline(Op);
+    WriteLinkage(Op);
     if (FT.getNumResults() == 0) {
       OS << "void";
     } else {
@@ -1057,7 +1059,7 @@ private:
   // each argument so the C++ objects are passed the same way regardless
   // of how the LLVM prototype maps to the C ABI.
   //  extern "C" void nbdl_c_3foo4name(void*, void*, ...);
-  //  [[maybe_unused]] inline R name(T arg_0, ...) {
+  //  [[maybe_unused]] static R name(T arg_0, ...) {
   //    R result{};
   //    nbdl_c_3foo4name(&result, &arg_0, ...);
   //    return result;
@@ -1078,7 +1080,8 @@ private:
     if (FT.getNumResults() == 1 &&
         !schir::MappableToCpp::lookup(FT.getResult(0), ResultTypename))
       return SetError("result type is not mappable to C++", Op);
-    OS << "[[maybe_unused]] inline "
+    OS << "[[maybe_unused]] "
+       << (hasInternalLinkage(Op) ? "static " : "inline ")
        << (ResultTypename.empty() ? "void" : ResultTypename.str())
        << ' ' << Name;
 
@@ -1191,7 +1194,7 @@ private:
   void CreateClass(DefineStructOp Op) {
     llvm::StringRef Name = DropNamespacePrefix(Op.getSymName());
     if (FuncOp InitFn = lookupInitFn(Op)) {
-      WriteInline(InitFn);
+      WriteLinkage(InitFn);
       OS << "void " << DropNamespacePrefix(InitFn.getSymName()) << '(' << Name
          << "&);\n";
     }

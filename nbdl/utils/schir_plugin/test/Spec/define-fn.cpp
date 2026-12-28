@@ -80,7 +80,7 @@ struct int_sum_sink {
 ; // Types may be specified explicitly as mlir types.
 ; // Parameters are not stores, and neither are the results
 ; // of constexpr and visit.
-; // CHECK-LABEL: func.func @"::foo::add_ints"
+; // CHECK-LABEL: func.func private @"::foo::add_ints"
 ; // CHECK-SAME: (%arg0: !nbdl.qual<!nbdl.cpp<"int">>,
 ; // CHECK-SAME: %arg1: !nbdl.qual<!nbdl.cpp<"int">>)
 ; // CHECK-SAME: -> !nbdl.qual<!nbdl.cpp<"int">>
@@ -93,14 +93,14 @@ struct int_sum_sink {
   (return (visit '|std::plus<int>{}| A B)))
 
 ; // Pass plain C++ values to !cpp parameters.
-; // CHECK-LABEL: func.func @"::foo::add_three"
+; // CHECK-LABEL: func.func private @"::foo::add_three"
 ; // CHECK: "nbdl.visit"({{%[0-9]+}}, %arg0, %arg1)
 (define-fn add_three ((A : 'int) (B : 'int) (C : 'int)) -> ('int)
   (return (visit add_ints (visit add_ints A B) C)))
 
 ; // Visit a member of a parameter with a concrete C++ type.
 ; // The parameter is lifted to a store to use it as the root of a path.
-; // CHECK-LABEL: func.func @"::foo::get_value"
+; // CHECK-LABEL: func.func private @"::foo::get_value"
 ; // CHECK-SAME: (%arg0: !nbdl.cpp<"foo::my_struct">,
 ; // CHECK-SAME: %arg1: !nbdl.cpp<"foo::int_sink">) {
 ; // CHECK: [[S:%[0-9]+]] = "nbdl.lift_store"(%arg0)
@@ -113,7 +113,7 @@ struct int_sum_sink {
   (return))
 
 ; // Visit a define-fn within a define-fn.
-; // CHECK-LABEL: func.func @"::foo::add_value"
+; // CHECK-LABEL: func.func private @"::foo::add_value"
 ; // CHECK: [[FN:%[0-9]+]] = "nbdl.func_name"() <{name = @"::foo::add_ints"}>
 ; // CHECK: [[RESULT:%[0-9]+]] = "nbdl.visit"([[FN]],
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
@@ -123,7 +123,7 @@ struct int_sum_sink {
 
 ; // Functions exported via export-c have the namespace qualified
 ; // symbol name (like export-cpp) and are lowered to LLVM.
-; // CHECK-LABEL: func.func @"::foo::add_i32"
+; // CHECK-LABEL: func.func private @"::foo::add_i32"
 ; // CHECK-SAME: (%arg0: i32, %arg1: i32) -> i32
 ; // CHECK-NEXT: [[SUM:%[0-9]+]] = arith.addi %arg0, %arg1 : i32
 ; // CHECK-NEXT: "nbdl.return"([[SUM]]) : (i32) -> ()
@@ -137,7 +137,7 @@ struct int_sum_sink {
 
 ; // Visit an export-c function from an export-c function.
 ; // Literals are not stores.
-; // CHECK-LABEL: func.func @"::foo::add_one_i32"
+; // CHECK-LABEL: func.func private @"::foo::add_one_i32"
 ; // CHECK-SAME: (%arg0: i32) -> i32
 ; // CHECK: [[FN:%[0-9]+]] = "nbdl.func_name"() <{name = @"::foo::add_i32"}>
 ; // CHECK-NEXT: [[ONE:%[0-9]+]] = "nbdl.literal"() <{value = 1 : i32}>
@@ -159,7 +159,7 @@ struct int_sum_sink {
     (visit Fn (visit add_ints Foo Bar))))
 
 ; // Visit a define-fn with MLIR types within a match-fn.
-; // CHECK-LABEL: func.func @"::foo::sum_foo_bar_i32"
+; // CHECK-LABEL: func.func private @"::foo::sum_foo_bar_i32"
 ; // CHECK: [[FN:%[0-9]+]] = "nbdl.func_name"() <{name = @"::foo::add_i32"}>
 ; // CHECK: "nbdl.visit"([[FN]],
 ; // CHECK-SAME: <{validCppCrossMap}>
@@ -173,7 +173,7 @@ struct int_sum_sink {
 ; // from a define-fn with no results.
 ; // The match-fn is inlined lifting the arguments to stores.
 ; // The results of get are then inferred so the matches are inlined.
-; // CHECK-LABEL: func.func @"::foo::store_sum"
+; // CHECK-LABEL: func.func private @"::foo::store_sum"
 ; // CHECK-SAME: (%arg0: !nbdl.struct<@"::foo::context", cpp>,
 ; // CHECK-SAME: %arg1: !nbdl.cpp<"foo::int_sink">) {
 ; // CHECK-NOT: "nbdl.func_name"() <{name = @sum_foo_bar}>
@@ -200,7 +200,7 @@ struct int_sum_sink {
 ; // The func_name is lifted to a store when the match-fn is inlined,
 ; // but the callee is still visible through the store so the visit
 ; // of the continuation is lowered to a call.
-; // CHECK-LABEL: func.func @"::foo::store_sum_func_name"
+; // CHECK-LABEL: func.func private @"::foo::store_sum_func_name"
 ; // CHECK-SAME: (%arg0: !nbdl.struct<@"::foo::context", cpp>) {
 ; // CHECK-NOT: "nbdl.func_name"() <{name = @sum_foo_bar}>
 ; // CHECK: [[SUM:%[0-9]+]] = "nbdl.visit"
@@ -230,7 +230,7 @@ struct int_sum_sink {
 
 ; // The continuation is lowered to a call where the
 ; // pointer is unwrapped from its lifted store.
-; // CHECK-LABEL: func.func @"::foo::sum_to_ptr"
+; // CHECK-LABEL: func.func private @"::foo::sum_to_ptr"
 ; // CHECK-SAME: (%arg0: i32, %arg1: i32, %arg2: !llvm.ptr) {
 ; // CHECK-NOT: "nbdl.func_name"() <{name = @sum_to}>
 ; // CHECK: [[SUM:%[0-9]+]] = "nbdl.visit"
@@ -245,7 +245,7 @@ struct int_sum_sink {
 
 ; // A result type of !nbdl.unknown is inferred from the returned value.
 ; // The C++ declaration is written once the result type is known.
-; // CHECK-LABEL: func.func @"::foo::add_ints_inferred"
+; // CHECK-LABEL: func.func private @"::foo::add_ints_inferred"
 ; // CHECK-SAME: (%arg0: !nbdl.cpp<"int">, %arg1: !nbdl.cpp<"int">)
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 ; // CHECK: [[SUM:%[0-9]+]] = "nbdl.visit"
@@ -255,7 +255,7 @@ struct int_sum_sink {
   (return (visit '|std::plus<int>{}| A B)))
 
 ; // Visit a function with an inferred result type.
-; // CHECK-LABEL: func.func @"::foo::add_three_ints"
+; // CHECK-LABEL: func.func private @"::foo::add_three_ints"
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 ; // CHECK: "nbdl.func_name"() <{name = @"::foo::add_ints_inferred"}>
 ; // CHECK: [[SUM:%[0-9]+]] = "nbdl.visit"({{%[0-9]+}}, %arg0, %arg1)
@@ -269,7 +269,7 @@ struct int_sum_sink {
 
 ; // A function exported via export-c with an inferred result type
 ; // is lowered and its wrapper is defined once the type is known.
-; // CHECK-LABEL: func.func @"::foo::add_two_i32"
+; // CHECK-LABEL: func.func private @"::foo::add_two_i32"
 ; // CHECK-SAME: (%arg0: i32) -> i32
 ; // CHECK: "nbdl.visit"
 ; // CHECK-SAME: -> i32
@@ -287,7 +287,7 @@ struct int_sum_sink {
 
 ; // A visit with a procedure as the callee applies it to the resolved
 ; // values for use with operations from other dialects.
-; // CHECK-LABEL: func.func @"::foo::add_one_expr"
+; // CHECK-LABEL: func.func private @"::foo::add_one_expr"
 ; // CHECK-SAME: (%arg0: i32) -> i32
 ; // CHECK: [[ONE:%[0-9]+]] = "nbdl.literal"() <{value = 1 : i32}>
 ; // CHECK-NEXT: [[SUM:%[0-9]+]] = arith.addi %arg0, [[ONE]] : i32
@@ -297,7 +297,7 @@ struct int_sum_sink {
                  1)))
 
 ; // The procedure may result in another expr (e.g. visit.)
-; // CHECK-LABEL: func.func @"::foo::double_add_one"
+; // CHECK-LABEL: func.func private @"::foo::double_add_one"
 ; // CHECK-SAME: (%arg0: i32) -> i32
 ; // CHECK: [[X:%[0-9]+]] = "nbdl.visit"({{%[0-9]+}}, %arg0)
 ; // CHECK-SAME: -> i32
@@ -311,7 +311,7 @@ struct int_sum_sink {
 ; // If the result of a visit with a procedure as the callee is not used,
 ; // the procedure is applied for its side effects.
 ; // (ie The visit is discarded.)
-; // CHECK-LABEL: func.func @"::foo::set_result_expr"
+; // CHECK-LABEL: func.func private @"::foo::set_result_expr"
 ; // CHECK: [[FIVE:%[0-9]+]] = "nbdl.literal"() <{value = 5 : i32}>
 ; // CHECK: [[RESULT:%[0-9]+]] = "nbdl.visit"({{%[0-9]+}}, [[FIVE]])
 ; // CHECK-SAME: -> !nbdl.unit
@@ -323,7 +323,7 @@ struct int_sum_sink {
   (return))
 
 ; // Infer the result of a C++ visit with an MLIR-typed argument.
-; // CHECK-LABEL: func.func @"::foo::negate_i32"
+; // CHECK-LABEL: func.func private @"::foo::negate_i32"
 ; // CHECK-SAME: (%arg0: i32) -> !nbdl.cpp<"int">
 ; // CHECK: "nbdl.visit"({{%[0-9]+}}, %arg0)
 ; // CHECK-SAME: -> !nbdl.cpp<"int">

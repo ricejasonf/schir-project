@@ -69,7 +69,7 @@ inline int dec(int N) { return N - 1; }
             match_raw_overlap)
 
 ; // Extract a value of a single type.
-; // CHECK-LABEL: func.func @"::foo::extract_one"
+; // CHECK-LABEL: func.func private @"::foo::extract_one"
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 ; // CHECK: "nbdl.construct"() : () -> !nbdl.cpp<"int">
 ; // CHECK: "nbdl.scope"
@@ -79,7 +79,7 @@ inline int dec(int N) { return N - 1; }
   (return (extract (yield) (visit yield X))))
 
 ; // Extract a value of one of two types.
-; // CHECK-LABEL: func.func @"::foo::extract_two"
+; // CHECK-LABEL: func.func private @"::foo::extract_two"
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
 ; // CHECK: "nbdl.construct"()
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
@@ -89,7 +89,7 @@ inline int dec(int N) { return N - 1; }
             (match-if B (visit yield I) (visit yield F)))))
 
 ; // Match the extracted value by its type.
-; // CHECK-LABEL: func.func @"::foo::match_two"
+; // CHECK-LABEL: func.func private @"::foo::match_two"
 ; // CHECK: "nbdl.lift_store"(%{{[0-9]+}}) : (!nbdl.raw_variant<
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
 (define-fn match_two ((Sink : 'foo::kind_sink) (B : 'int) (I : 'int)
@@ -101,7 +101,7 @@ inline int dec(int N) { return N - 1; }
   (return))
 
 ; // Pass the callback to a match-fn and a closure that are inlined.
-; // CHECK-LABEL: func.func @"::foo::extract_inlined"
+; // CHECK-LABEL: func.func private @"::foo::extract_inlined"
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
 (define-match-fn yield_arg (K X)
   (visit K X))
@@ -114,7 +114,7 @@ inline int dec(int N) { return N - 1; }
               (visit (match-fn (V) (visit yield V)) F)))))
 
 ; // Pass the callback unchanged through a recursive match-fn.
-; // CHECK-LABEL: func.func @"::foo::extract_recursive"
+; // CHECK-LABEL: func.func private @"::foo::extract_recursive"
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 ; // CHECK: "nbdl.loop"
 ; // CHECK: "nbdl.continue"
@@ -128,7 +128,7 @@ inline int dec(int N) { return N - 1; }
   (return (extract (yield) (visit count_down yield I))))
 
 ; // Inline a nested extract into the outer one.
-; // CHECK-LABEL: func.func @"::foo::extract_nested"
+; // CHECK-LABEL: func.func private @"::foo::extract_nested"
 ; // CHECK-SAME: -> !nbdl.cpp<"int">
 ; // CHECK: %[[OUTER:[0-9]+]] = "nbdl.construct"() : () -> !nbdl.cpp<"int">
 ; // CHECK-NOT: "nbdl.construct"
@@ -141,7 +141,7 @@ inline int dec(int N) { return N - 1; }
             (visit outer (extract (inner) (visit inner I))))))
 
 ; // Extract the variant of a nested extract.
-; // CHECK-LABEL: func.func @"::foo::extract_nested_variant"
+; // CHECK-LABEL: func.func private @"::foo::extract_nested_variant"
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
 ; // CHECK: "nbdl.construct"
 ; // CHECK-NOT: "nbdl.construct"
@@ -153,7 +153,7 @@ inline int dec(int N) { return N - 1; }
                            (match-if B (visit inner I) (visit inner F)))))))
 
 ; // Flatten the variant of a nested extract into the alternatives.
-; // CHECK-LABEL: func.func @"::foo::extract_flattened"
+; // CHECK-LABEL: func.func private @"::foo::extract_flattened"
 ; // CHECK-SAME: -> !nbdl.raw_variant<
 ; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"double">>
 ; // CHECK: "nbdl.construct"
@@ -169,7 +169,7 @@ inline int dec(int N) { return N - 1; }
               (visit outer D)))))
 
 ; // Flatten a store with several alternatives into the alternatives.
-; // CHECK-LABEL: func.func @"::foo::extract_store_alts"
+; // CHECK-LABEL: func.func private @"::foo::extract_store_alts"
 ; // CHECK-SAME: -> !nbdl.raw_variant<
 ; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"double">>
 ; // CHECK: "nbdl.construct"
@@ -187,7 +187,7 @@ inline int dec(int N) { return N - 1; }
               (visit outer D)))))
 
 ; // Match the flattened variant by its type.
-; // CHECK-LABEL: func.func @"::foo::match_flattened"
+; // CHECK-LABEL: func.func private @"::foo::match_flattened"
 ; // CHECK: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
 ; // CHECK-SAME: !nbdl.cpp<"double">>
 (define-fn match_flattened ((Sink : 'foo::kind_sink) (B : 'int)
@@ -205,7 +205,7 @@ inline int dec(int N) { return N - 1; }
   (return))
 
 ; // Match the flattened variant with one overload.
-; // CHECK-LABEL: func.func @"::foo::match_flattened_else"
+; // CHECK-LABEL: func.func private @"::foo::match_flattened_else"
 ; // CHECK: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
 ; // CHECK-SAME: !nbdl.cpp<"double">>
 (define-fn match_flattened_else ((Sink : 'foo::kind_sink) (B : 'int)
@@ -221,7 +221,7 @@ inline int dec(int N) { return N - 1; }
   (return))
 
 ; // Lift a nested std::variant to a store of the variant itself.
-; // CHECK-LABEL: func.func @"::foo::match_cpp_variant"
+; // CHECK-LABEL: func.func private @"::foo::match_cpp_variant"
 ; // CHECK: "nbdl.lift_store"
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"std::variant<std::variant<int,
 ; // CHECK-SAME: float>, double>">>
@@ -234,7 +234,7 @@ inline int dec(int N) { return N - 1; }
   (return))
 
 ; // Get a nested std::variant member as a store of the variant itself.
-; // CHECK-LABEL: func.func @"::foo::match_cpp_variant_member"
+; // CHECK-LABEL: func.func private @"::foo::match_cpp_variant_member"
 ; // CHECK: "nbdl.get"
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"std::variant<std::variant<int,
 ; // CHECK-SAME: float>, double>">>
@@ -245,7 +245,7 @@ inline int dec(int N) { return N - 1; }
   (return))
 
 ; // Extract a nested std::variant as an alternative with another type.
-; // CHECK-LABEL: func.func @"::foo::extract_cpp_variant"
+; // CHECK-LABEL: func.func private @"::foo::extract_cpp_variant"
 ; // CHECK-SAME: -> !nbdl.raw_variant<
 ; // CHECK-SAME: !nbdl.cpp<"std::variant<std::variant<int, float>, double>">,
 ; // CHECK-SAME: !nbdl.cpp<"char">>
@@ -255,7 +255,7 @@ inline int dec(int N) { return N - 1; }
             (match-if B (visit yield V) (visit yield C)))))
 
 ; // Extract the flat alternatives of a C++ raw variant with another type.
-; // CHECK-LABEL: func.func @"::foo::extract_raw_variant"
+; // CHECK-LABEL: func.func private @"::foo::extract_raw_variant"
 ; // CHECK-SAME: -> !nbdl.raw_variant<
 ; // CHECK-SAME: !nbdl.cpp<"int">, !nbdl.cpp<"float">, !nbdl.cpp<"char">>
 (define-fn extract_raw_variant ((B : 'int) (V : 'foo::raw_two_t) (C : 'char))
@@ -264,7 +264,7 @@ inline int dec(int N) { return N - 1; }
             (match-if B (visit yield V) (visit yield C)))))
 
 ; // Lift a nested C++ raw variant to a store of the flat alternatives.
-; // CHECK-LABEL: func.func @"::foo::match_raw_nested"
+; // CHECK-LABEL: func.func private @"::foo::match_raw_nested"
 ; // CHECK: "nbdl.lift_store"
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">,
 ; // CHECK-SAME: !nbdl.cpp<"double">>
@@ -275,7 +275,7 @@ inline int dec(int N) { return N - 1; }
   (return))
 
 ; // Lift a nested C++ raw variant with a repeated type to the distinct types.
-; // CHECK-LABEL: func.func @"::foo::match_raw_overlap"
+; // CHECK-LABEL: func.func private @"::foo::match_raw_overlap"
 ; // CHECK: "nbdl.lift_store"
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">, !nbdl.cpp<"float">>
 (define-fn match_raw_overlap ((Sink : 'foo::kind_sink)
@@ -285,7 +285,7 @@ inline int dec(int N) { return N - 1; }
   (return))
 
 ; // Inline a nested extract whose visit is in a nested block.
-; // CHECK-LABEL: func.func @"::foo::extract_nested_block"
+; // CHECK-LABEL: func.func private @"::foo::extract_nested_block"
 ; // CHECK-SAME: -> !nbdl.raw_variant<!nbdl.cpp<"int">, !nbdl.cpp<"double">>
 ; // CHECK: "nbdl.construct"
 ; // CHECK-NOT: "nbdl.construct"
@@ -300,7 +300,7 @@ inline int dec(int N) { return N - 1; }
 ; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "holder_s"}>
 ; // CHECK: "nbdl.construct"() : () -> i32
 ; // CHECK: "nbdl.assign"
-; // CHECK-LABEL: func.func @holder_v
+; // CHECK-LABEL: func.func private @holder_v
 ; // CHECK: "nbdl.get"
 ; // CHECK-SAME: -> !nbdl.store<i32>
 (define-struct holder_s ()

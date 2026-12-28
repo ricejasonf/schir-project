@@ -74,8 +74,8 @@ mlir::func::FuncOp lookupNotifyHandler(mlir::Operation* From,
 // Get the notify handler of a root type and a message type in the module
 // of From creating one with no listeners at the location of From if there
 // is none.
-//  func.func @_NBDLA1S0(%root: !nbdl.qual<RootT, lvalue_ref>,
-//                       %msg: MessageT) {
+//  func.func private @_NBDLA1S0(%root: !nbdl.qual<RootT, lvalue_ref>,
+//                               %msg: MessageT) {
 //    "nbdl.return"() : () -> ()
 //  }
 mlir::func::FuncOp getOrCreateNotifyHandler(mlir::Operation* From,
@@ -93,6 +93,7 @@ mlir::func::FuncOp getOrCreateNotifyHandler(mlir::Operation* From,
   Rewriter.setInsertionPointToEnd(Module.getBody());
   mlir::FunctionType FnT = getNotifyHandlerType(RootT, MessageT);
   auto Fn = mlir::func::FuncOp::create(Rewriter, Loc, Name, FnT);
+  Fn.setPrivate();
   Fn->setAttr(nbdl_spec::NotifyHandlerAttrName, Rewriter.getUnitAttr());
   Rewriter.createBlock(&Fn.getBody(), {}, FnT.getInputs(), {Loc, Loc});
   nbdl_spec::ReturnOp::create(Rewriter, Loc, mlir::ValueRange{});
