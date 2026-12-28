@@ -72,6 +72,10 @@ void attachIncompleteVisitArgNote(mlir::InFlightDiagnostic& Diag,
 
 class FlattenPass : public nbdl_spec::impl::FlattenPassBase<FlattenPass> {
   using Base = nbdl_spec::impl::FlattenPassBase<FlattenPass>;
+
+  // Limit the iterations of the greedy rewrite.
+  static constexpr int64_t MaxIterations = 64;
+
   mlir::FrozenRewritePatternSet Patterns;
   std::shared_ptr<SchirClangMutex> SchirClangOpt;
 
@@ -115,9 +119,16 @@ public:
           HasError = true;
         return mlir::failure();
       });
-    if (llvm::failed(mlir::applyPatternsGreedily(Op, Patterns)))
+    mlir::GreedyRewriteConfig Config;
+    Config.setMaxIterations(MaxIterations);
+    llvm::LogicalResult Converged =
+      mlir::applyPatternsGreedily(Op, Patterns, Config);
+    if (HasError)
       return llvm::failure();
-    return llvm::failure(HasError);
+    if (llvm::failed(Converged))
+      return Op->emitError("nbdl-flatten did not converge after ")
+        << MaxIterations << " iterations";
+    return llvm::success();
   }
 
 };
