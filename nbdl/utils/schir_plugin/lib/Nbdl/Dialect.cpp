@@ -8,6 +8,7 @@
 #include <mlir/IR/OpImplementation.h>
 #include <mlir/Transforms/InliningUtils.h>
 #include <llvm/ADT/TypeSwitch.h>
+#include <schir/Mangle.h>
 
 // Include generated source files.
 #pragma clang diagnostic push
@@ -997,8 +998,13 @@ mlir::OpFoldResult nbdl_spec::TupleExtractOp::fold(FoldAdaptor) {
   return {};
 }
 
+std::string nbdl_spec::NbdlDialect::mangleAnonymousId(mlir::ModuleOp M) {
+  return schir::Mangler().mangleAnonymousId(*M.getSymName(),
+                                            AnonymousIdCount++);
+}
+
 std::string nbdl_spec::getCAdapterName(llvm::StringRef SymName) {
-  // TODO Consider using schir::Mangle. (It requires schir::Context.)
+  // TODO Consider using schir::Mangle.
   std::string Result = "nbdl_c_";
   llvm::SmallVector<llvm::StringRef, 4> Parts;
   SymName.split(Parts, "::", /*MaxSplit=*/-1, /*KeepEmpty=*/false);

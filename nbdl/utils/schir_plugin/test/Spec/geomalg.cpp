@@ -208,7 +208,7 @@ namespace foo {
   ; // SPIRV-SAME: -> !spirv.array<8 x f32>
   ; // SPIRV-NEXT: spirv.ReturnValue {{%[0-9]+}} : !spirv.array<8 x f32>
   ; // SPIRV-NOT: cancel_vec3
-  ; // SPIRV-LABEL: module @nbdl_spec_module_cpp
+  ; // SPIRV-LABEL: module @_NBDL
 
 #| ; // FIXME c++ preprocessor directives unavailable here
 ; // TODO Check incorrect type mapping.

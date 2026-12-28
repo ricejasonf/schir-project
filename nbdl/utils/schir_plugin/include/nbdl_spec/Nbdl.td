@@ -19,6 +19,14 @@ def Nbdl_Dialect : Dialect {
   let name = "nbdl";
   let cppNamespace = "nbdl_spec";
   let useDefaultTypePrinterParser = 1;
+  let extraClassDeclaration = [{
+    // Create a symbol name that is unique in the context with the name of
+    // a module as its mangled prefix.
+    std::string mangleAnonymousId(mlir::ModuleOp M);
+
+  private:
+    int32_t AnonymousIdCount = 0;
+  }];
 }
 
 def Nbdl_Empty : TypeDef<Nbdl_Dialect, "Empty", []> {
@@ -1011,10 +1019,10 @@ def Nbdl_NotifyOp : Nbdl_Op<"notify", [Terminator]> {
     The root of $subject must have a single known type. The flatten pass
     replaces it with a visit on the notify handler of the root type and
     the type of $message, a func.func that the pass creates with the
-    attribute `nbdl.notify_handler`. The handler takes the root as an
-    lvalue reference and the message, and it matches the path of each listener
-    of that pair from the root. A handler with no listeners is erased
-    with each call on it once inference is done.
+    attribute `nbdl.notify_handler` and an anonymous mangled name. The handler
+    takes the root as an lvalue reference and the message, and it matches the
+    path of each listener of that pair from the root. A handler with no
+    listeners is erased with each call on it once inference is done.
   }];
 
   let arguments = (ins AnyType:$message, Nbdl_Store:$subject);

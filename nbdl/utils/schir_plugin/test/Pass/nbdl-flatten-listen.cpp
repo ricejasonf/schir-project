@@ -52,7 +52,7 @@ struct unheard { };
 ; // CHECK-NEXT: [[ROOT_VAL:%[0-9]+]] = "nbdl.unwrap"([[ROOT]])
 ; // CHECK-NEXT: [[ROOT_ARG:%[0-9]+]] = "nbdl.cast_arg"([[ROOT_VAL]])
 ; // CHECK-NEXT: [[PING_ARG:%[0-9]+]] = "nbdl.unwrap"([[PING]])
-; // CHECK-NEXT: func.call @[[HANDLER:nbdl_notify_handler_[0-9]+]]([[ROOT_ARG]], [[PING_ARG]])
+; // CHECK-NEXT: func.call @[[HANDLER:_NBDLA[0-9]+S[0-9]+]]([[ROOT_ARG]], [[PING_ARG]])
 ; // CHECK-SAME: : (!nbdl.qual<!nbdl.struct<@"::app", cpp>, lvalue_ref>, !nbdl.cpp<"foo::ping">) -> ()
 ; // CHECK: ^bb0(%arg{{[0-9]+}}: !nbdl.store<!nbdl.cpp<"foo::unheard">>):
 ; // CHECK-NOT: func.call
@@ -67,7 +67,7 @@ struct unheard { };
 
 ; // Call another handler for the same message type on another root type.
 ; // CHECK-LABEL: func.func @"::send_other"(
-; // CHECK: func.call @[[OTHER_HANDLER:nbdl_notify_handler_[0-9]+]](
+; // CHECK: func.call @[[OTHER_HANDLER:_NBDLA[0-9]+S[0-9]+]](
 ; // CHECK-SAME: : (!nbdl.qual<!nbdl.struct<@"::other_app", cpp>, lvalue_ref>, !nbdl.cpp<"foo::ping">) -> ()
 (define-fn send_other ((Other : (& other_app)) (Msg : 'foo::ping))
   -> ()
@@ -87,7 +87,7 @@ struct unheard { };
 ; // CHECK-NOT: "nbdl.tag"
 ; // CHECK: [[NODE:%[0-9]+]] = "nbdl.get"([[HROOT]],
 ; // CHECK-NEXT: "nbdl.noop"([[NODE]])
-; // CHECK-NOT: func.func @nbdl_notify_handler
+; // CHECK-NOT: attributes {nbdl.notify_handler}
 (write-nbdl-module (finalize-module))
 
 } // schir_scheme

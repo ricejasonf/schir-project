@@ -161,9 +161,13 @@
     (define main-module #f)
 
     ;; Return the module of the current definitions.
+    ;; Name it with the prefix of its mangled names.
     (define (%main-module)
       (unless main-module
-        (set! main-module (create-top-module "nbdl_spec_module_cpp")))
+        (set! main-module (create-top-module
+                            (if %library
+                              (%library-mangled-name %library)
+                              "_NBDL"))))
       main-module)
 
     (register-nbdl-dialect)

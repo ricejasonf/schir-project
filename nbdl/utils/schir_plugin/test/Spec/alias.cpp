@@ -119,7 +119,7 @@ struct int_sink {
 ; // LOWER-NEXT: return %arg1 : i32
 ; // Erase the alias definitions from the lowered module.
 ; // LOWER-NOT: "nbdl.define_alias"
-; // LOWER: module @nbdl_spec_module_cpp
+; // LOWER: module @_NBDL
 (define-fn span_tag ((S : span_s) (K : i32)) -> (i32)
   (match (lift-store S)
     (span_s => (lambda (X) (return K)))))

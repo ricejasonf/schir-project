@@ -9,7 +9,6 @@
 #include <llvm/ADT/STLExtras.h>
 #include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/SmallVector.h>
-#include <llvm/ADT/Twine.h>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
 #include <mlir/IR/PatternMatch.h>
 #include <memory>
@@ -75,8 +74,8 @@ mlir::func::FuncOp lookupNotifyHandler(mlir::Operation* From,
 // Get the notify handler of a root type and a message type in the module
 // of From creating one with no listeners at the location of From if there
 // is none.
-//  func.func @nbdl_notify_handler_N(%root: !nbdl.qual<RootT, lvalue_ref>,
-//                                    %msg: MessageT) {
+//  func.func @_NBDLA1S0(%root: !nbdl.qual<RootT, lvalue_ref>,
+//                       %msg: MessageT) {
 //    "nbdl.return"() : () -> ()
 //  }
 mlir::func::FuncOp getOrCreateNotifyHandler(mlir::Operation* From,
@@ -86,12 +85,8 @@ mlir::func::FuncOp getOrCreateNotifyHandler(mlir::Operation* From,
   if (mlir::func::FuncOp Fn = lookupNotifyHandler(From, RootT, MessageT))
     return Fn;
   auto Module = From->getParentOfType<mlir::ModuleOp>();
-  // Name each handler uniquely within the translation unit.
-  static unsigned HandlerId = 0;
-  std::string Name;
-  do {
-    Name = ("nbdl_notify_handler_" + llvm::Twine(HandlerId++)).str();
-  } while (Module.lookupSymbol(Name));
+  std::string Name = From->getContext()
+    ->getLoadedDialect<nbdl_spec::NbdlDialect>()->mangleAnonymousId(Module);
 
   mlir::Location Loc = From->getLoc();
   mlir::OpBuilder::InsertionGuard Guard(Rewriter);
