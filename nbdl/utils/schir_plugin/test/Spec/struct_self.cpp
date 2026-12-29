@@ -16,11 +16,14 @@
 
 namespace {
 namespace foo {
-struct plain;
-struct chat_app;
-struct ref_app;
-struct const_ref_app;
-struct msg_app;
+// Declare the structs in the anonymous namespace that define-struct uses.
+namespace {
+class plain;
+class chat_app;
+class ref_app;
+class const_ref_app;
+class msg_app;
+}  // namespace
 
 struct select_room {
   int room_id;

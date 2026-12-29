@@ -113,7 +113,7 @@ struct empty {};
   (visit Fn (construct 'int (visit F X))))
 
 ; // Visit a match-fn to initialize a member from a parameter.
-; // CHECK-LABEL: "nbdl.define_struct"() <{cpp, sym_name = "::foo::boxed"}>
+; // CHECK-LABEL: "nbdl.define_struct"() <{cpp, sym_name = "::foo::boxed", sym_visibility = "private"}>
 ; // CHECK-NOT: "nbdl.loop"
 ; // CHECK-LABEL: @step(
 (define-struct boxed (F X)

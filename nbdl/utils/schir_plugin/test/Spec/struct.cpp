@@ -103,7 +103,7 @@ inline int twice(int X) {
   (member: '.b vec2_s (init-args: B 2.0)))
 
 ; // Resolve the member types of structs without C++.
-; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "segment_s"}>
+; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "segment_s", sym_visibility = "private"}>
 ; // CHECK-NEXT: ^bb0(%arg0: !nbdl.qual<!nbdl.struct<@segment_s>, lvalue_ref>,
 ; // CHECK: "nbdl.define_member"(%arg0) <{key = !nbdl.member_name<"a">}> ({
 ; // CHECK: [[A:%[0-9]+]] = "nbdl.construct"(%arg1, {{%[0-9]+}})
@@ -129,7 +129,7 @@ inline int twice(int X) {
     (else => (lambda (Y) (return Y)))))
 
 ; // Infer a member type from a typed init param without C++.
-; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "typed_i32_s"}>
+; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "typed_i32_s", sym_visibility = "private"}>
 ; // CHECK-NEXT: ^bb0(%arg0: !nbdl.qual<!nbdl.struct<@typed_i32_s>, lvalue_ref>, %arg1: i32)
 ; // CHECK: "nbdl.construct"(%arg1)
 ; // CHECK-SAME: (i32) -> i32
@@ -149,7 +149,7 @@ inline int twice(int X) {
   (member: '.mark marker_s (init-args:))
   (member: '.x i32 (init-args: X)))
 
-; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "marked_i32_s"}>
+; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "marked_i32_s", sym_visibility = "private"}>
 ; // CHECK: "nbdl.define_member"(%arg0) <{key = !nbdl.member_name<"mark">}> ({
 ; // CHECK-NEXT: [[MARK:%[0-9]+]] = "nbdl.construct"()
 ; // CHECK-SAME: -> !nbdl.struct<@marker_s>

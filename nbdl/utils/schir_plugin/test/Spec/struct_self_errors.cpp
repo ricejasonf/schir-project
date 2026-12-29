@@ -11,13 +11,16 @@
 #include <nbdl/spec.hpp>
 
 namespace foo {
-struct plain_self;
-struct stable_self;
-struct own_arg;
-struct own_ref;
-struct own_type;
-struct own_hook;
-struct own_self;
+// Declare the structs in the anonymous namespace that define-struct uses.
+namespace {
+class plain_self;
+class stable_self;
+class own_arg;
+class own_ref;
+class own_type;
+class own_hook;
+class own_self;
+}  // namespace
 
 // Keep a reference to an app.
 template <typename App>

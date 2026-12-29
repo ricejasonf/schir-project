@@ -918,6 +918,7 @@
       (define Attrs
         (append
           (list (list "sym_name" (string-attr SymName)))
+          (%struct-linkage-attrs)
           (if CppVisible (list (list "cpp" (unit-attr))) '())
           (if Stable (list (list "stable" (unit-attr))) '())
           (if InitFn
@@ -1200,6 +1201,7 @@
               (append
                 (list (list "sym_name" (string-attr SymName))
                       (list "aliased_type" (type-attr T)))
+                (%struct-linkage-attrs)
                 (if (exported-as? (%name->symbol Name) 'cpp)
                   (list (list "cpp" (unit-attr)))
                   '())))
@@ -2484,7 +2486,7 @@
         (set! export-shader-names ShaderNames)
         (set! %write-lower-module? WriteLower?)))
 
-    ;; Get the attributes of a function with internal linkage.
+    ;; Get the attributes of a definition with internal linkage.
     (define (%internal-linkage-attrs)
       (list (list "sym_visibility" (string-attr "private"))))
 
@@ -2497,6 +2499,12 @@
         ((exported-as? Name 'cpp) (list (list "nbdl.export_cpp" (unit-attr))))
         ((exported-as? Name 'c) (list (list "nbdl.export_c" (unit-attr))))
         (else (%internal-linkage-attrs))))
+
+    ;; Get the attributes that say how a struct or alias is exported to
+    ;; other translation units.
+    ;; Give it internal linkage unless a library defines it.
+    (define (%struct-linkage-attrs)
+      (if %library '() (%internal-linkage-attrs)))
 
     ;; Start the body of the library Name.
     ;; Load its module unless it is being built.

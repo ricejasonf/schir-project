@@ -297,7 +297,7 @@ inline int dec(int N) { return N - 1; }
               (match-if B (visit outer X) (visit outer D))))))
 
 ; // Define a struct member whose type is inferred from an extract.
-; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "holder_s"}>
+; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "holder_s", sym_visibility = "private"}>
 ; // CHECK: "nbdl.construct"() : () -> i32
 ; // CHECK: "nbdl.assign"
 ; // CHECK-LABEL: func.func private @holder_v

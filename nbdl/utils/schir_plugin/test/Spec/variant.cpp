@@ -57,12 +57,12 @@ struct recorder {
 
 ; // CHECK: "nbdl.define_alias"()
 ; // CHECK-SAME: <{aliased_type = !nbdl.raw_variant<!nbdl.struct<@"::foo::circle", cpp>, !nbdl.struct<@"::foo::label", cpp>>
-; // CHECK-SAME: cpp, sym_name = "::foo::shape"}>
+; // CHECK-SAME: cpp, sym_name = "::foo::shape", sym_visibility = "private"}>
 (define-alias shape (!variant circle label))
 
 ; // CHECK: "nbdl.define_alias"()
 ; // CHECK-SAME: <{aliased_type = !nbdl.variant_holder<!nbdl.struct<@"::foo::circle", cpp>, !nbdl.struct<@"::foo::label", cpp>>
-; // CHECK-SAME: cpp, sym_name = "::foo::shape_holder"}>
+; // CHECK-SAME: cpp, sym_name = "::foo::shape_holder", sym_visibility = "private"}>
 (define-alias shape_holder (!variant-holder circle label))
 
 ; // Match a variant or an instance of one of its alternatives.

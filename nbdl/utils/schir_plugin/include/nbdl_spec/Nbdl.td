@@ -426,6 +426,9 @@ def Nbdl_StructLike : OpInterface<"StructLike"> {
   let description = [{
     Define a type named by `!nbdl.struct<@sym_name>` such as a struct
     (ie a DefineStructOp) or a strong alias (ie a DefineAliasOp.)
+
+    A private definition has internal linkage. In C++, its class is a member
+    of an anonymous namespace within the namespace of its symbol name.
   }];
 
   let methods = [
@@ -721,7 +724,8 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
 
   let regions = (region MaxSizedRegion<1>:$body);
   let arguments = (ins StrAttr:$sym_name, UnitAttr:$cpp, UnitAttr:$stable,
-                       OptionalAttr<FlatSymbolRefAttr>:$init_fn);
+                       OptionalAttr<FlatSymbolRefAttr>:$init_fn,
+                       OptionalAttr<StrAttr>:$sym_visibility);
   let results = (outs);
   let hasVerifier = 1;
   let extraClassDeclaration = [{
@@ -802,7 +806,7 @@ def Nbdl_DefineAliasOp : Nbdl_Op<"define_alias",
   }];
 
   let arguments = (ins StrAttr:$sym_name, TypeAttr:$aliased_type,
-                       UnitAttr:$cpp);
+                       UnitAttr:$cpp, OptionalAttr<StrAttr>:$sym_visibility);
   let results = (outs);
   let hasVerifier = 1;
   let extraClassDeclaration = [{

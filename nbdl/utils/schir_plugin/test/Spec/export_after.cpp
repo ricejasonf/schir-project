@@ -30,7 +30,7 @@ struct record {
 (import (nbdl spec))
 
 ; // Define a struct and use its type in every kind of definition.
-; // CHECK-LABEL: "nbdl.define_struct"() <{cpp, sym_name = "::foo::point"}>
+; // CHECK-LABEL: "nbdl.define_struct"() <{cpp, sym_name = "::foo::point", sym_visibility = "private"}>
 ; // CHECK-NEXT: !nbdl.struct<@"::foo::point", cpp>, lvalue_ref>
 (define-struct point ((X : 'int))
   (member: '.x 'int (init-args: X)))

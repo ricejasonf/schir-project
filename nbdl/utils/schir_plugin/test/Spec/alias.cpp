@@ -48,11 +48,11 @@ struct int_sink {
 
 ; // Alias a C++ type, a variant_holder, a std::variant and a struct.
 ; // CHECK: "nbdl.define_alias"() <{aliased_type = !nbdl.cpp<"int">
-; // CHECK-SAME: cpp, sym_name = "::foo::weight"}>
+; // CHECK-SAME: cpp, sym_name = "::foo::weight", sym_visibility = "private"}>
 (define-alias weight 'int)
 ; // CHECK: "nbdl.define_alias"()
 ; // CHECK-SAME: <{aliased_type = !nbdl.variant_holder<!nbdl.cpp<"std::monostate">, !nbdl.cpp<"int">>
-; // CHECK-SAME: cpp, sym_name = "::foo::message"}>
+; // CHECK-SAME: cpp, sym_name = "::foo::message", sym_visibility = "private"}>
 (define-alias message (!variant-holder 'std::monostate 'int))
 (define-alias number "std::variant<int, float>")
 

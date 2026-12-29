@@ -31,7 +31,7 @@ namespace foo {
 (export-cpp* (Name "point") (Name "sum") (Name "second"))
 
 ; // Define a struct with a member per key in a runtime list.
-; // CHECK-LABEL: "nbdl.define_struct"() <{cpp, sym_name = "::foo::proc_point"}>
+; // CHECK-LABEL: "nbdl.define_struct"() <{cpp, sym_name = "::foo::proc_point", sym_visibility = "private"}>
 ; // CHECK-NEXT: ^bb0(%arg0: !nbdl.qual<!nbdl.struct<@"::foo::proc_point", cpp>, lvalue_ref>,
 ; // CHECK-SAME: %arg1: !nbdl.unknown, %arg2: !nbdl.unknown, %arg3: !nbdl.unknown)
 ; // CHECK-COUNT-3: "nbdl.define_member"

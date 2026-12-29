@@ -190,6 +190,12 @@ StructLike lookupStructLike(mlir::Operation* From, StructType T);
 // in module M.
 StructLike lookupStructLike(mlir::ModuleOp M, StructType T);
 
+// Return true if a struct or alias is private.
+inline bool hasInternalLinkage(StructLike Def) {
+  return mlir::SymbolTable::getSymbolVisibility(Def) ==
+         mlir::SymbolTable::Visibility::Private;
+}
+
 // Look up the type of the C++-visible struct or alias with the canonical
 // C++ typename Typename in the module of From.
 StructType lookupCppStructType(mlir::Operation* From,

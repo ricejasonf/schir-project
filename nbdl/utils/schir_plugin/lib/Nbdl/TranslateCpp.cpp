@@ -1144,8 +1144,10 @@ public:
     SetLoc(Op.getLoc());
     llvm::StringRef ClassKey = StructDef && StructDef.isTag() ? "struct"
                                                               : "class";
+    WriteLinkageBegin(Op);
     OS << ClassKey << ' '
        << DropNamespacePrefix(mlir::SymbolTable::getSymbolName(Op)) << ";\n";
+    WriteLinkageEnd(Op);
     Flush();
     FuncOp InitFn = StructDef ? lookupInitFn(StructDef) : FuncOp();
     if (!Op.isComplete() || holdsUndefinedClass(Op) ||
@@ -1162,6 +1164,18 @@ public:
   }
 
 private:
+  // Open an anonymous namespace if Op has internal linkage.
+  void WriteLinkageBegin(StructLike Op) {
+    if (hasInternalLinkage(Op))
+      OS << "namespace {\n";
+  }
+
+  // Close the namespace of WriteLinkageBegin.
+  void WriteLinkageEnd(StructLike Op) {
+    if (hasInternalLinkage(Op))
+      OS << "}\n";
+  }
+
   // Return true if Op holds a value of a class without a C++ definition.
   static bool holdsUndefinedClass(StructLike Op) {
     llvm::SmallVector<mlir::Type, 4> Nested;
@@ -1195,7 +1209,7 @@ private:
       SetLocalVarName(BlockArg, "arg_");
 
     if (Op.isTag())
-      CreateTag(Op.getSymName());
+      CreateTag(Op);
     else
       CreateClass(Op);
     Flush();
@@ -1207,6 +1221,7 @@ private:
     if (!schir::MappableToCpp::lookup(Op.getAliasedType(), Typename))
       return SetError("type is not mappable to C++", Op);
     llvm::StringRef Name = DropNamespacePrefix(Op.getSymName());
+    WriteLinkageBegin(Op);
     OS << "class " << Name << " : public nbdl::strong_alias<" << Typename
        << "> {\n"
           "public:\n"
@@ -1214,12 +1229,14 @@ private:
           "using Base::Base;\n"
           "using Base::operator=;\n"
           "};\n";
+    WriteLinkageEnd(Op);
     Flush();
   }
 
-  void CreateTag(llvm::StringRef Name) {
-    Name = DropNamespacePrefix(Name);
-    OS << "struct " << Name << " { };\n";
+  void CreateTag(DefineStructOp Op) {
+    WriteLinkageBegin(Op);
+    OS << "struct " << DropNamespacePrefix(Op.getSymName()) << " { };\n";
+    WriteLinkageEnd(Op);
   }
 
   void CreateClass(DefineStructOp Op) {
@@ -1229,6 +1246,7 @@ private:
       OS << "void " << DropNamespacePrefix(InitFn.getSymName()) << '(' << Name
          << "&);\n";
     }
+    WriteLinkageBegin(Op);
     OS << "class " << Name << " {\n";
     OS << "public:\n";
     WriteMemberDecls(Op);
@@ -1236,6 +1254,7 @@ private:
     if (Op.getStable())
       WriteDeletedCopy(Name);
     OS << "};\n";
+    WriteLinkageEnd(Op);
     Flush();
   }
 

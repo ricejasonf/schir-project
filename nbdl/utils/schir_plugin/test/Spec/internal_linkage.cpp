@@ -8,10 +8,12 @@
 // RUN: clang++ %t/other.o %t/main.o -o %t/main
 // RUN: %t/main
 
-// Define different functions of the same names in two translation units.
+// Define different functions and structs of the same names in two translation
+// units.
 
 #include <nbdl/spec.hpp>
 #include <schir/SCHIR_ASSERT.h>
+#include <vector>
 
 struct ping { };
 
@@ -23,9 +25,11 @@ struct add_t {
 
 #if defined(OTHER)
 inline constexpr int unit_value = 2;
+using unit_number = double;
 #define CHECK_UNIT check_other
 #else
 inline constexpr int unit_value = 1;
+using unit_number = int;
 #define CHECK_UNIT check_main
 #endif
 
@@ -62,7 +66,8 @@ namespace foo {
         (only (schir mlir) create-op result))
 
 (define i32 (type "i32"))
-(export-cpp get_unit visit_unit unit_app send)
+(export-cpp get_unit visit_unit unit_app unit_data unit_alias unit_tag
+            tag_value send)
 (export-c combine)
 (export-c-internal combine_internal)
 
@@ -90,8 +95,20 @@ namespace foo {
   (notify (lift-store Count) (lift-store (construct 'ping)))
   (return))
 
+; // Run a different init function.
 (define-struct unit_app ()
-  (member: '.count 'int (init-args: 0)))
+  (member: '.count 'int (init-args: 0)
+           (init-store: (lambda (Count Ctx)
+                          (visit 'add_unit (mut! Count))))))
+
+; // Hold a member of a different type.
+(define-struct unit_data ()
+  (member: '.number 'unit_number (init-args: 'unit_value)))
+(define-alias unit_alias 'unit_number)
+
+(define-struct unit_tag ())
+(define-fn tag_value ((Tag : unit_tag)) -> ('int)
+  (return 'unit_value))
 
 (finalize-module)
 }
@@ -106,8 +123,17 @@ void CHECK_UNIT() {
   SCHIR_ASSERT(Result == 5 + unit_value);
 
   foo::unit_app App;
-  foo::send(App);
   SCHIR_ASSERT(App.count == unit_value);
+  foo::send(App);
+  SCHIR_ASSERT(App.count == 2 * unit_value);
+
+  // Instantiate a template with a struct.
+  std::vector<foo::unit_data> Data(3);
+  for (foo::unit_data& D : Data)
+    SCHIR_ASSERT(D.number == unit_value);
+  foo::unit_alias Alias(unit_number{unit_value});
+  SCHIR_ASSERT(Alias.nbdl_get_strong_alias_value() == unit_value);
+  SCHIR_ASSERT(foo::tag_value(foo::unit_tag{}) == unit_value);
 }
 
 #if !defined(OTHER)
