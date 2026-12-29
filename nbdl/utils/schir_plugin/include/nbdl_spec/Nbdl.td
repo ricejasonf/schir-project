@@ -730,15 +730,17 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
 
 def Nbdl_DefineMemberOp : Nbdl_Op<"define_member", [SingleBlock]> {
   let description = [{
-    Define a member of the parent struct with a member name. The region
-    holds the operations that initialize the member and ends with a
-    ContOp whose operand is the value of the member, which may be of any
-    type. The region may use the arguments of the parent struct but not
-    the value of another member.
+    Define a member of the parent struct with a member name. The operand
+    $self is the self argument of that struct. The region holds the
+    operations that initialize the member and ends with a ContOp whose
+    operand is the value of the member, which may be of any type. The
+    region may use the arguments of the parent struct but not the value
+    of another member.
 
     Any other parent must end up in the init function of a struct (see
-    DefineStructOp) once its match-fns and closures are inlined. The
-    flatten pass then moves the operation to the end of the body of that
+    DefineStructOp) once its match-fns and closures are inlined, and $self
+    is then a store that must be that struct and not a node within it. The
+    flatten pass moves the operation to the end of the body of that
     struct, so the member is constructed before the init function runs, and
     its region may not use a value of the init function. The order of
     the members that it moves is unspecified.
@@ -750,7 +752,8 @@ def Nbdl_DefineMemberOp : Nbdl_Op<"define_member", [SingleBlock]> {
   }];
 
   let regions = (region SizedRegion<1>:$init);
-  let arguments = (ins StrAttr:$name);
+  let arguments = (ins AnyTypeOf<[Nbdl_Store, Nbdl_Qual]>:$self,
+                       StrAttr:$name);
   let results = (outs);
   let hasVerifier = 1;
   let extraClassDeclaration = [{

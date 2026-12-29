@@ -969,8 +969,8 @@
                (Type => (lambda (Member) (visit Fn Member Ctx)))))))))
 
     ;; Build the nbdl.define_member of a struct member
-    ;; (Key Value KeyLoc) where Key is a member name.
-    (define (%struct-member Loc Member)
+    ;; (Key Value KeyLoc) of the struct Self where Key is a member name.
+    (define (%struct-member Loc Self Member)
       (unless (and (pair? Member) (pair? (cdr Member))
                    (pair? (cddr Member)) (null? (cdr (cddr Member))))
         (error-with-loc Loc
@@ -986,7 +986,7 @@
           "nbdl.define_member"
           KeyLoc
           (list (list "name" (string-attr (string-copy Key 1))))
-          '()
+          (list Self)
           '()
           (list
             (list '()
@@ -994,20 +994,30 @@
                     (%match-expr KeyLoc Value
                       (lambda (V) (build-cont KeyLoc V)))))))))
 
-    (define (define-member-aux Loc Key Value)
+    (define (define-member-aux StoreLoc Store Loc Key Value)
       (when matching-results?
-        (error-with-loc Loc "define-member has no result"))
+        (error-with-loc Loc "define-member cannot be used as an operand"))
       (close-previous-scope)
-      (%struct-member Loc (list Key Value Loc))
-      (build-discard Loc (build-unit)))
+      (%match-store StoreLoc Store
+        (lambda (Self)
+          (unless (store-value? Self)
+            (error-with-loc
+              StoreLoc
+              "expecting a store to define-member (see lift-store)"))
+          (%struct-member Loc Self (list Key Value Loc))
+          (build-discard Loc (build-unit))))
+      (%get StoreLoc Store (list (cons Key Loc))))
 
-    ;; Define a member of the struct whose init-store hook visits the body
+    ;; Define a member of the struct Store and return its path (see get).
+    ;; Require Store to be the struct whose init-store hook visits the body
     ;; that this is in.
     ;; Do not use the values of that body in its init args.
     (define-syntax define-member
       (syntax-rules (init-args:)
-        ((define-member Key Typename (init-args: InitArgN ...))
-         (define-member-aux (syntax-source-loc Key)
+        ((define-member Store Key Typename (init-args: InitArgN ...))
+         (define-member-aux (syntax-source-loc Store)
+                            Store
+                            (syntax-source-loc Key)
                             Key
                             (construct Typename InitArgN ...)))))
 
@@ -1035,7 +1045,7 @@
               (lambda (Self . Params)
                 (for-each
                   (lambda (Member)
-                    (%struct-member Loc Member))
+                    (%struct-member Loc Self Member))
                   (apply MembersProc Self Params))))))
         Stable))
 
@@ -1813,8 +1823,8 @@
            (TypeN => FnN) ...))
         ))
 
-    ;; Match the value of Store for match-path rejecting a path (see get).
-    (define (%match-path-store Loc Store Fn)
+    ;; Match the value of Store rejecting a path (see get).
+    (define (%match-store Loc Store Fn)
       (when (path-spec? Store)
         (error-with-loc Loc "expecting a store"))
       (%match-expr Loc Store Fn))
@@ -1830,7 +1840,7 @@
         ((match-path Store Path ThenFn ElseFn)
          (match-aux (%expr (syntax-source-loc Store)
                            (lambda (Loc Fn)
-                             (%match-path-store Loc Store Fn)))
+                             (%match-store Loc Store Fn)))
            (%single-expr Path)
            ("" => ThenFn)
            ("" => ElseFn)))))

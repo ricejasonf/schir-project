@@ -379,6 +379,8 @@ llvm::LogicalResult nbdl_spec::DefineStructOp::verify() {
     return emitOpError("expecting the self argument as the first block "
                        "argument: ") << getSelfType();
   for (mlir::OpOperand& Use : getSelf().getUses()) {
+    if (isa<DefineMemberOp>(Use.getOwner()))
+      continue;
     if (!getStable())
       return mlir::emitError(Use.getOwner()->getLoc())
         << "only a stable struct may use its self argument";
@@ -392,6 +394,10 @@ llvm::LogicalResult nbdl_spec::DefineStructOp::verify() {
       return emitOpError("expecting only members in the body: ")
         << BodyOp.getName();
   llvm::SmallVector<DefineMemberOp, 4> Members = getMembers();
+  for (DefineMemberOp Member : Members)
+    if (Member.getSelf() != getSelf())
+      return Member.emitOpError("expecting the self argument of the struct "
+                                "as the operand: ") << Member.getName();
   for (auto [I, Member] : llvm::enumerate(Members))
     for (DefineMemberOp Prev : llvm::ArrayRef(Members).take_front(I))
       if (Prev.getName() == Member.getName())

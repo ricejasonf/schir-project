@@ -298,7 +298,8 @@ struct ExpandStructConstruct
     if (Def.getInitFn())
       return emitError(Op, "struct with init function cannot be lowered: ")
         << DefT.getName();
-    if (!Def.getSelf().use_empty())
+    if (!llvm::all_of(Def.getSelf().getUsers(),
+                      llvm::IsaPred<nbdl_spec::DefineMemberOp>))
       return emitError(Op, "struct that uses its self argument is not "
                            "lowerable: ") << DefT.getName();
     if (Def.getParams().size() != Op.getArgs().size())

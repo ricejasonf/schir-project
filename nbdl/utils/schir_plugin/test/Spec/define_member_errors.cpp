@@ -14,17 +14,17 @@ namespace foo {
 using int_or_float = nbdl::variant<int, float>;
 
 // Expect each error of the inference passes as a note.
-// expected-error@* 5 {{nbdl inference passes failed}}
+// expected-error@* 6 {{nbdl inference passes failed}}
 
-// Use a result of define-member.
-// expected-error@+7 {{define-member has no result}}
+// Use define-member as an operand.
+// expected-error@+7 {{define-member cannot be used as an operand}}
 // expected-note@* {{error raised here}}
 #pragma schir_scheme
 {
 (import (nbdl spec))
-(define-match-fn use_result (Self Ctx)
+(define-match-fn use_as_operand (Self Ctx)
   (visit 'foo::ignore
-         (define-member '.x 'int (init-args: 1))))
+         (define-member Ctx '.x 'int (init-args: 1))))
 (finalize-module)
 }
 
@@ -35,7 +35,7 @@ using int_or_float = nbdl::variant<int, float>;
 {
 (import (nbdl spec))
 (define-match-fn get_in_init_args (Self Ctx)
-  (define-member '.x 'int (init-args: (get Ctx '.a))))
+  (define-member Ctx '.x 'int (init-args: (get Ctx '.a))))
 (finalize-module)
 }
 
@@ -45,7 +45,7 @@ using int_or_float = nbdl::variant<int, float>;
 {
 (import (nbdl spec))
 (define-fn not_init ((X : 'int)) -> ()
-  (define-member '.x 'int (init-args: 1))
+  (define-member (lift-store X) '.x 'int (init-args: 1))
   (return))
 (finalize-module)
 }
@@ -63,11 +63,56 @@ using int_or_float = nbdl::variant<int, float>;
   (member: '.a 'int (init-args: 1)
     (init-store:
       (lambda (Self Ctx)
-        (define-member '.x 'int (init-args: Self))
+        (define-member Ctx '.x 'int (init-args: Self))
         (match (get Ctx '.v)
           (else =>
             (lambda (V)
-              (define-member '.y 'int (init-args: V)))))))))
+              (define-member Ctx '.y 'int (init-args: V)))))))))
+(finalize-module)
+}
+
+// Define a member on a path.
+// expected-error@+6 {{expecting a store}}
+// expected-note@* {{error raised here}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(define-match-fn path_store (Self Ctx)
+  (define-member (get Ctx '.a) '.x 'int (init-args: 1)))
+(finalize-module)
+}
+
+// Define a member on a value that is not a store.
+// expected-error@+6 {{expecting a store to define-member (see lift-store)}}
+// expected-note@* {{error raised here}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(define-fn raw_value ((X : 'int)) -> ()
+  (define-member X '.x 'int (init-args: 1))
+  (return))
+(finalize-module)
+}
+
+// Define a member on a child that has a member of the same name and on the
+// value of a member.
+// expected-note@+7 {{member must be defined on the struct of the init function: x}}
+// expected-note@+15 {{member must be defined on the struct of the init function: y}}
+#pragma schir_scheme
+{
+(import (nbdl spec))
+(export-cpp child other_store)
+(define-match-fn add_x (Ctx)
+  (define-member Ctx '.x 'int (init-args: 1)))
+(define-struct child ()
+  (member: '.x 'int (init-args: 1)))
+(define-struct other_store ()
+  (member: '.child child (init-args:))
+  (member: '.a 'int (init-args: 1)
+    (init-store:
+      (lambda (Self Ctx)
+        (visit add_x (get Ctx '.child))
+        (define-member Self '.y 'int (init-args: 1))))))
 (finalize-module)
 }
 
@@ -84,9 +129,9 @@ using int_or_float = nbdl::variant<int, float>;
   (member: '.a 'int (init-args: 1)
     (init-store:
       (lambda (Self Ctx)
-        (define-member '.x 'int (init-args: 1))
-        (define-member '.x 'int (init-args: 2))
-        (define-member '.a 'long (init-args: 1))))))
+        (define-member Ctx '.x 'int (init-args: 1))
+        (define-member Ctx '.x 'int (init-args: 2))
+        (define-member Ctx '.a 'long (init-args: 1))))))
 (finalize-module)
 }
 
@@ -103,7 +148,7 @@ using int_or_float = nbdl::variant<int, float>;
     (init-store: (lambda (Self Ctx)
       (match (get Ctx '.b)
         ('int => (lambda (_)
-          (define-member '.x 'int (init-args: 1)))))))))
+          (define-member Ctx '.x 'int (init-args: 1)))))))))
 (finalize-module)
 }
 
@@ -117,7 +162,7 @@ using int_or_float = nbdl::variant<int, float>;
 (define-struct not_stable ()
   (member: '.a 'int (init-args: 1)
     (init-store: (lambda (Self Ctx)
-      (define-member '.x stable_s (init-args:))))))
+      (define-member Ctx '.x stable_s (init-args:))))))
 (finalize-module)
 }
 }  // namespace foo

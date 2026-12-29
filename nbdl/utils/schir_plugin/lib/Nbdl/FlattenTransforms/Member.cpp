@@ -55,10 +55,24 @@ nbdl_spec::MatchOp getUnresolvedMatch(mlir::Operation* Op) {
   return {};
 }
 
-// Return true if A and B define the same member.
+// Return true if A and B, members of the same name, have the same init args.
 bool isSameMember(nbdl_spec::DefineMemberOp A, nbdl_spec::DefineMemberOp B) {
-  return mlir::OperationEquivalence::isEquivalentTo(
-      A, B, mlir::OperationEquivalence::IgnoreLocations);
+  return mlir::OperationEquivalence::isRegionEquivalentTo(
+      &A.getInit(), &B.getInit(),
+      mlir::OperationEquivalence::IgnoreLocations);
+}
+
+// Return true if the store of Op is the struct that its function inits or
+// fail if the path of the store is not resolved.
+mlir::FailureOr<bool> isStoreOfInitFn(nbdl_spec::DefineMemberOp Op) {
+  mlir::FailureOr<nbdl_spec::RootedPath> Path = nbdl_spec::resolveStorePath(
+      Op, nbdl_spec::lookThroughLoopArgs(Op.getSelf()), /*Diagnose=*/false);
+  if (llvm::failed(Path))
+    return mlir::failure();
+  auto Fn = Op->getParentOfType<mlir::func::FuncOp>();
+  auto Lift = Path->Root.getDefiningOp<nbdl_spec::LiftStoreOp>();
+  return Path->Path.isRoot() && Lift &&
+         Lift.getValue() == Fn.getArgument(0);
 }
 
 // Move a member to the end of the struct of its init function or erase it
@@ -81,6 +95,11 @@ struct HoistMember : mlir::OpRewritePattern<nbdl_spec::DefineMemberOp> {
     nbdl_spec::DefineStructOp Def = getStructOfInitFn(Op);
     if (!Def)
       return Rewriter.notifyMatchFailure(Op, "function inits no struct");
+    mlir::FailureOr<bool> IsStore = isStoreOfInitFn(Op);
+    if (llvm::failed(IsStore))
+      return Rewriter.notifyMatchFailure(Op, "store is not resolved");
+    if (!*IsStore)
+      return Rewriter.notifyMatchFailure(Op, "store is another object");
 
     if (nbdl_spec::DefineMemberOp Prev = Def.lookupMember(Op.getName())) {
       if (!isSameMember(Op, Prev))
@@ -89,6 +108,9 @@ struct HoistMember : mlir::OpRewritePattern<nbdl_spec::DefineMemberOp> {
       return llvm::success();
     }
     mlir::Block& Body = Def.getBody().front();
+    Rewriter.modifyOpInPlace(Op, [&] {
+      Op.getSelfMutable().assign(Def.getSelf());
+    });
     Rewriter.moveOpBefore(Op, &Body, Body.end());
     return llvm::success();
   }
@@ -100,6 +122,12 @@ void diagnoseMember(nbdl_spec::DefineMemberOp Op) {
   if (!Def) {
     Op.emitError("member is not defined in the init function of a struct: ")
       << Op.getName();
+    return;
+  }
+  if (mlir::FailureOr<bool> IsStore = isStoreOfInitFn(Op);
+      llvm::succeeded(IsStore) && !*IsStore) {
+    Op.emitError("member must be defined on the struct of the init "
+                 "function: ") << Op.getName();
     return;
   }
   if (usesLocalValue(Op)) {

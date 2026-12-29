@@ -12,6 +12,7 @@
 //
 
 #include <concepts>
+#include <functional>
 #include <nbdl/spec.hpp>
 #include <schir/SCHIR_ASSERT.h>
 #include <string>
@@ -46,20 +47,21 @@ namespace foo {
 {
   (import (nbdl spec) (nbdl spec context))
 
-  (export-cpp basic read_inner chain unselected copied listening send_ping)
+  (export-cpp basic read_inner chain unselected copied listening send_ping
+              returned)
 
   ; // Get a member before its definition.
   (define-match-fn add_inner (Ctx)
     (visit 'foo::set (mut! (get Ctx '.inner)) 7)
-    (define-member '.inner 'int (init-args: 5)))
+    (define-member Ctx '.inner 'int (init-args: 5)))
 
   ; // Define a member in each of several nested bodies.
   (define-match-fn add_outer (Self Ctx)
-    (define-member '.outer 'long (init-args: 0))
+    (define-member Ctx '.outer 'long (init-args: 0))
     (visit 'foo::set (mut! (get Ctx '.outer)) Self)
     (visit add_inner Ctx)
     (visit (match-fn (Ctx)
-             (define-member '.in_closure 'std::string (init-args: "text")))
+             (define-member Ctx '.in_closure 'std::string (init-args: "text")))
            Ctx)
     ; // Define the same member again.
     (visit add_inner Ctx))
@@ -75,35 +77,35 @@ namespace foo {
   ; // previous member.
   (define-match-fn add_d (C Ctx)
     (match C
-      ('long => (lambda (_) (define-member '.d 'int (init-args: 9))))
-      (else => (lambda (_) (define-member '.wrong 'int (init-args: 0))))))
+      ('long => (lambda (_) (define-member Ctx '.d 'int (init-args: 9))))
+      (else => (lambda (_) (define-member Ctx '.wrong 'int (init-args: 0))))))
 
   (define-match-fn add_c (B Ctx)
     (match B
       ('int => (lambda (_)
-        (define-member '.c 'int (init-args: 4))
+        (define-member Ctx '.c 'int (init-args: 4))
         (visit add_d (visit 'foo::to_long (get Ctx '.c)) Ctx)))
-      (else => (lambda (_) (define-member '.wrong 'int (init-args: 0))))))
+      (else => (lambda (_) (define-member Ctx '.wrong 'int (init-args: 0))))))
 
   (define-context chain ()
     (member: '.a 'int (init-args: 3)
              (init-store: (lambda (Self Ctx)
                             (visit add_c (get Ctx '.b) Ctx)
-                            (define-member '.b 'int (init-args: 1))
+                            (define-member Ctx '.b 'int (init-args: 1))
                             (visit 'foo::set (mut! (get Ctx '.d)) 11)))))
 
   ; // Define members in clauses that inference removes.
   (define-match-fn add_selected (V Ctx)
     (match V
       ('long => (lambda (_)
-        (define-member '.wrong 'int (init-args: 0))))
+        (define-member Ctx '.wrong 'int (init-args: 0))))
       ('int => (lambda (V)
-        (define-member '.right 'int (init-args: 1))
+        (define-member Ctx '.right 'int (init-args: 1))
         (match V
           ('int => (lambda (_)
-            (define-member '.nested 'int (init-args: 2))))
+            (define-member Ctx '.nested 'int (init-args: 2))))
           ('long => (lambda (_)
-            (define-member '.wrong 'int (init-args: 0)))))))))
+            (define-member Ctx '.wrong 'int (init-args: 0)))))))))
 
   ; // Define members in clauses that are selected at run time.
   (define-context unselected ()
@@ -113,10 +115,10 @@ namespace foo {
       (visit add_selected Self Ctx)
       (match (get Ctx '.value)
         ('int => (lambda (V)
-          (define-member '.number 'int (init-args: 1))
+          (define-member Ctx '.number 'int (init-args: 1))
           (visit 'foo::set (mut! (get Ctx '.number)) V)))
         ('std::string => (lambda (V)
-          (define-member '.text 'std::string (init-args: "none"))
+          (define-member Ctx '.text 'std::string (init-args: "none"))
           (visit 'foo::set (mut! (get Ctx '.text)) V)))
         (else => noop))))))
 
@@ -127,15 +129,45 @@ namespace foo {
              (init-store: (lambda (Self Ctx)
       (match (get Ctx '.value)
         (else => (lambda (V)
-          (define-member '.count 'int (init-args: 1))
+          (define-member Ctx '.count 'int (init-args: 1))
           (visit 'foo::increment (mut! (get Ctx '.count)))
           ; // Remove a clause from every copy.
           (match V
             ('long => (lambda (_)
-              (define-member '.wrong 'int (init-args: 0))))
+              (define-member Ctx '.wrong 'int (init-args: 0))))
             ('int => noop)
             ('std::string => noop)
             ('nbdl::unresolved => noop)))))))))
+
+  ; // Use the path that define-member returns, also after a match.
+  (define-match-fn add_returned (Ctx)
+    (define Count (define-member Ctx '.count 'int (init-args: 1)))
+    (visit 'foo::increment (mut! Count))
+    (match Count
+      ('int => (lambda (_)
+        (define Nested (define-member Ctx '.nested 'int (init-args: 5)))
+        (visit 'foo::increment (mut! Nested)))))
+    (visit 'foo::increment (mut! Count)))
+
+  ; // Define a member on the root of a member.
+  (define-match-fn add_to_root (Self)
+    (define Total (define-member (get-root Self) '.total 'int (init-args: 7)))
+    (visit 'foo::increment (mut! Total)))
+
+  ; // Define a member in a loop.
+  (define-match-fn add_recursive (N Ctx)
+    (define Looped (define-member Ctx '.looped 'int (init-args: 0)))
+    (visit 'foo::increment (mut! Looped))
+    (match-if (visit '|std::equal_to<int>{}| N '|int{0}|)
+      (visit 'foo::increment (mut! Looped))
+      (visit add_recursive (visit '|std::minus<int>{}| N '|int{1}|) Ctx)))
+
+  (define-context returned ()
+    (member: '.a 'int (init-args: 2)
+             (init-store: (lambda (Self Ctx)
+                            (visit add_returned Ctx)
+                            (visit add_recursive Self Ctx)
+                            (visit add_to_root Self)))))
 
   (define-match-fn on_ping (Count Msg)
     (visit 'foo::increment (mut! Count)))
@@ -144,7 +176,7 @@ namespace foo {
   (define-context listening ()
     (member: '.a 'int (init-args: 0)
              (init-store: (lambda (Self Ctx)
-                            (define-member '.pings 'int (init-args: 0))
+                            (define-member Ctx '.pings 'int (init-args: 0))
                             (listen 'foo::ping (get Ctx '.pings) on_ping)))))
 
   (define-fn send_ping ((App : (& listening)) (Msg : 'foo::ping)) -> ()
@@ -184,6 +216,12 @@ int main() {
   foo::copied Copied;
   static_assert(!has_wrong<foo::copied>);
   SCHIR_ASSERT(Copied.count == 2);
+
+  foo::returned Returned;
+  SCHIR_ASSERT(Returned.count == 3);
+  SCHIR_ASSERT(Returned.nested == 6);
+  SCHIR_ASSERT(Returned.total == 8);
+  SCHIR_ASSERT(Returned.looped == 4);
 
   foo::listening Listening;
   foo::send_ping(Listening, foo::ping{});
