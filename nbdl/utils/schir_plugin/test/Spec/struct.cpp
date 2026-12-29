@@ -105,12 +105,12 @@ inline int twice(int X) {
 ; // Resolve the member types of structs without C++.
 ; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "segment_s"}>
 ; // CHECK-NEXT: ^bb0(%arg0: !nbdl.qual<!nbdl.struct<@segment_s>, lvalue_ref>,
-; // CHECK: "nbdl.define_member"(%arg0) <{name = "a"}> ({
+; // CHECK: "nbdl.define_member"(%arg0) <{key = !nbdl.member_name<"a">}> ({
 ; // CHECK: [[A:%[0-9]+]] = "nbdl.construct"(%arg1, {{%[0-9]+}})
 ; // CHECK-SAME: -> !nbdl.struct<@vec2_s>
 ; // CHECK-NEXT: "nbdl.cont"([[A]])
 ; // CHECK-NEXT: }) : (!nbdl.qual<!nbdl.struct<@segment_s>, lvalue_ref>) -> ()
-; // CHECK-NEXT: "nbdl.define_member"(%arg0) <{name = "b"}> ({
+; // CHECK-NEXT: "nbdl.define_member"(%arg0) <{key = !nbdl.member_name<"b">}> ({
 ; // CHECK: [[B:%[0-9]+]] = "nbdl.construct"(%arg2, {{%[0-9]+}})
 ; // CHECK-NEXT: "nbdl.cont"([[B]])
 ; // CHECK-NEXT: }) : (!nbdl.qual<!nbdl.struct<@segment_s>, lvalue_ref>) -> ()
@@ -150,7 +150,7 @@ inline int twice(int X) {
   (member: '.x i32 (init-args: X)))
 
 ; // CHECK-LABEL: "nbdl.define_struct"() <{sym_name = "marked_i32_s"}>
-; // CHECK: "nbdl.define_member"(%arg0) <{name = "mark"}> ({
+; // CHECK: "nbdl.define_member"(%arg0) <{key = !nbdl.member_name<"mark">}> ({
 ; // CHECK-NEXT: [[MARK:%[0-9]+]] = "nbdl.construct"()
 ; // CHECK-SAME: -> !nbdl.struct<@marker_s>
 ; // CHECK-NEXT: "nbdl.cont"([[MARK]])

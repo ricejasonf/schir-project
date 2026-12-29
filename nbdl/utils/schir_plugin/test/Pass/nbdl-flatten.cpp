@@ -121,7 +121,7 @@ struct nbdl::get_impl<foo::keyed> {
     (else => Fn)))
 
 ; // CHECK-LABEL: @test_infer_visit_result(
-; // CHECK: [[MEMBER:%[0-9]+]] = "nbdl.member_name"() <{name = "get_float"}>
+; // CHECK: [[MEMBER:%[0-9]+]] = "nbdl.member_name"() : () -> !nbdl.member_name<"get_float">
 ; // CHECK: "nbdl.visit"([[MEMBER]],
 ; // CHECK-SAME: : (!nbdl.member_name<"get_float">, !nbdl.store<!nbdl.cpp<"foo::not_a_store">>)
 ; // CHECK-SAME: -> !nbdl.cpp<"float">
@@ -132,7 +132,7 @@ struct nbdl::get_impl<foo::keyed> {
        (visit Fn (visit '.get_float NotAStore))))))
 
 ; // CHECK-LABEL: @test_infer_match_if_then_arg(
-; // CHECK: [[MEMB0:%[0-9]+]] = "nbdl.member_name"() <{name = "value"}>
+; // CHECK: [[MEMB0:%[0-9]+]] = "nbdl.member_name"() : () -> !nbdl.member_name<"value">
 ; // CHECK: [[GET0:%[0-9]+]] = "nbdl.get"(%arg{{[0-9]+}}, [[MEMB0]])
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"int">>
 ; // CHECK: "nbdl.match_if"([[GET0]])
@@ -147,7 +147,7 @@ struct nbdl::get_impl<foo::keyed> {
          )))))
 
 ; // CHECK-LABEL: @test_infer_match_if_then_arg_sfinae(
-; // CHECK: [[MEMB0:%[0-9]+]] = "nbdl.member_name"() <{name = "get_float"}>
+; // CHECK: [[MEMB0:%[0-9]+]] = "nbdl.member_name"() : () -> !nbdl.member_name<"get_float">
 ; // CHECK: [[VISIT0:%[0-9]+]] = "nbdl.visit"([[MEMB0]], %arg{{[0-9]+}})
 ; // CHECK-SAME: -> !nbdl.cpp<"nbdl::detail::sfinae_result<float>">
 ; // CHECK: "nbdl.match_if"([[VISIT0]])
@@ -195,7 +195,7 @@ struct nbdl::get_impl<foo::keyed> {
 ; // CHECK-LABEL: @test_inline_match(
 ; // CHECK: "nbdl.match"
 ; // CHECK-NEXT: ^bb0([[HOLDER:%arg[0-9]+]]: !nbdl.store<!nbdl.cpp<"foo::holder">>):
-; // CHECK-NEXT: [[MEMB0:%[0-9]+]] = "nbdl.member_name"() <{name = "plain"}>
+; // CHECK-NEXT: [[MEMB0:%[0-9]+]] = "nbdl.member_name"() : () -> !nbdl.member_name<"plain">
 ; // CHECK-NEXT: [[GET0:%[0-9]+]] = "nbdl.get"([[HOLDER]], [[MEMB0]])
 ; // CHECK-SAME: -> !nbdl.store<!nbdl.cpp<"foo::not_a_store">>
 ; // CHECK-NOT: "nbdl.match"
@@ -550,7 +550,7 @@ struct nbdl::get_impl<foo::keyed> {
 ; // CHECK-LABEL: @test_get_parent_store_compose_forward(
 ; // CHECK: ^bb0([[HOLDER:%arg[0-9]+]]: !nbdl.store<!nbdl.cpp<"foo::holder">>):
 ; // CHECK: "nbdl.store_compose"
-; // CHECK-NEXT: [[TEXT:%[0-9]+]] = "nbdl.member_name"() <{name = "text"}>
+; // CHECK-NEXT: [[TEXT:%[0-9]+]] = "nbdl.member_name"() : () -> !nbdl.member_name<"text">
 ; // CHECK-NEXT: "nbdl.get"([[HOLDER]], [[TEXT]])
 ; // CHECK-NOT: "nbdl.get_parent"
 ; // CHECK: "nbdl.visit"(%arg{{[0-9]+}}, [[HOLDER]])

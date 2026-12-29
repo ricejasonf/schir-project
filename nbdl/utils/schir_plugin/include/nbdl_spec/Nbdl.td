@@ -597,9 +597,38 @@ def Nbdl_MemberNameOp : Nbdl_Op<"member_name", [Pure]> {
     Denote a member name as a store-like value.
   }];
 
-  let arguments = (ins StrAttr:$name);
   let results = (outs Nbdl_MemberName:$result);
+  let extraClassDeclaration = [{
+    ::llvm::StringRef getName() { return getResult().getType().getName(); }
+  }];
+}
+
+def Nbdl_DistinctNameOp : Nbdl_Op<"distinct_name", []> {
+  let description = [{
+    Declare that the name type $type is made in this body, so each copy of
+    the body has a name of its own. The name is `nbdl_tag_<N>`, or
+    `nbdl_tag_<N>_<K>` in a copy. Code that only uses a name of an enclosing
+    body does not declare it, so its copies share that name.
+
+    The name is an attribute and not a result, so it can be used outside of
+    the nbdl.scope that the declaration is in.
+
+    The operation has no traits because it must not be erased before the
+    body is copied. It is erased after inference except in a match-fn,
+    which other libraries may still inline.
+  }];
+
+  let arguments = (ins TypeAttrOf<Nbdl_MemberName>:$type);
+  let results = (outs);
   let hasVerifier = 1;
+  let extraClassDeclaration = [{
+    ::llvm::StringRef getName() { return getType().getName(); }
+
+    static ::llvm::StringRef getNamePrefix() { return "nbdl_tag_"; }
+
+    // Get the name without the suffix of a copy.
+    ::llvm::StringRef getBaseName();
+  }];
 }
 
 def Nbdl_FuncNameOp : Nbdl_Op<"func_name", [Pure]> {
@@ -730,7 +759,7 @@ def Nbdl_DefineStructOp : Nbdl_Op<"define_struct",
 
 def Nbdl_DefineMemberOp : Nbdl_Op<"define_member", [SingleBlock]> {
   let description = [{
-    Define a member of the parent struct with a member name. The operand
+    Define a member of the parent struct with the member name $key. The operand
     $self is the self argument of that struct. The region holds the
     operations that initialize the member and ends with a ContOp whose
     operand is the value of the member, which may be of any type. The
@@ -753,10 +782,12 @@ def Nbdl_DefineMemberOp : Nbdl_Op<"define_member", [SingleBlock]> {
 
   let regions = (region SizedRegion<1>:$init);
   let arguments = (ins AnyTypeOf<[Nbdl_Store, Nbdl_Qual]>:$self,
-                       StrAttr:$name);
+                       TypeAttrOf<Nbdl_MemberName>:$key);
   let results = (outs);
   let hasVerifier = 1;
   let extraClassDeclaration = [{
+    ::llvm::StringRef getName() { return getKey().getName(); }
+
     // Get the value of the member.
     ::mlir::Value getValue();
   }];

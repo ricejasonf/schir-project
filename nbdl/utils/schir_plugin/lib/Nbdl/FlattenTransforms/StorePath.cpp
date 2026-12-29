@@ -91,7 +91,7 @@ struct ExpandMatchPath : mlir::OpRewritePattern<nbdl_spec::MatchOp> {
         buildMatch(Store, {}, nbdl_spec::StoreType::get(Ctx),
                    [&](mlir::Value Matched) {
           mlir::Value KeyVal = nbdl_spec::MemberNameOp::create(
-              Rewriter, Loc, Name, Name.getName());
+              Rewriter, Loc, Name);
           Next(nbdl_spec::GetOp::create(Rewriter, Loc,
               nbdl_spec::StoreType::get(Ctx), Matched, KeyVal));
         });
@@ -148,8 +148,9 @@ struct ExpandMatchPath : mlir::OpRewritePattern<nbdl_spec::MatchOp> {
       mlir::IRMapping Mapping;
       Mapping.map(Else.getArgument(0),
                   nbdl_spec::TagOp::create(Rewriter, Loc, NotMatchedT));
+      DistinctNameRenamer Renamer(Op.getOverloads().back(), Op);
       for (mlir::Operation& ElseOp : Else)
-        Rewriter.clone(ElseOp, Mapping);
+        Renamer.rename(Rewriter.clone(ElseOp, Mapping));
     }
   };
 

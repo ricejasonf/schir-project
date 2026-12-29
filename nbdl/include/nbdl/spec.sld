@@ -300,6 +300,7 @@
       (set! main-module #f)
       (%reset-lower-modules)
       (set! %top-level-defs '())
+      (set! %distinct-name-count 0)
       (set! export-cpp-names '())
       (set! export-c-names '())
       (set! export-c-internal-names '())
@@ -797,7 +798,7 @@
         (create-op "nbdl.member_name"
           (loc: Loc)
           (operands:)
-          (attributes: ("name" (string-attr StrippedName)))
+          (attributes:)
           (result-types: (member-name-type StrippedName)))))
 
     ;; Build the nbdl.cont that ends the region of a struct member.
@@ -968,6 +969,33 @@
              (match (get Ctx Key)
                (Type => (lambda (Member) (visit Fn Member Ctx)))))))))
 
+    ;; Count the distinct names that the bodies of the module make.
+    (define %distinct-name-count 0)
+
+    (define (distinct-member-name-aux Loc)
+      (unless %current-top-level-def
+        (error-with-loc
+          Loc
+          "distinct-member-name must be in the body of a definition"))
+      (let ((Name (string-append "nbdl_tag_"
+                                 (number->string %distinct-name-count))))
+        (set! %distinct-name-count (+ %distinct-name-count 1))
+        (close-previous-scope)
+        (create-op "nbdl.distinct_name"
+          (loc: Loc)
+          (operands:)
+          (attributes: ("type" (type-attr (member-name-type Name))))
+          (result-types:))
+        (string->symbol (string-append "." Name))))
+
+    ;; Return a member name that no other evaluation returns.
+    ;; Give each inlined visit of the match-fn or closure that this is in,
+    ;; and each alternative that an else covers, a name of its own.
+    (define-syntax distinct-member-name
+      (syntax-rules ()
+        ((distinct-member-name)
+         (distinct-member-name-aux (current-source-loc)))))
+
     ;; Build the nbdl.define_member of a struct member
     ;; (Key Value KeyLoc) of the struct Self where Key is a member name.
     (define (%struct-member Loc Self Member)
@@ -985,7 +1013,8 @@
         (create-op*
           "nbdl.define_member"
           KeyLoc
-          (list (list "name" (string-attr (string-copy Key 1))))
+          (list
+            (list "key" (type-attr (member-name-type (string-copy Key 1)))))
           (list Self)
           '()
           (list
@@ -2709,6 +2738,7 @@
     member-name-type
     define-struct
     define-member
+    distinct-member-name
     define-alias
     store-compose
     construct

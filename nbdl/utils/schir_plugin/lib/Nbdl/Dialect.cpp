@@ -7,6 +7,7 @@
 #include <mlir/IR/DialectImplementation.h>
 #include <mlir/IR/OpImplementation.h>
 #include <mlir/Transforms/InliningUtils.h>
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/ADT/TypeSwitch.h>
 #include <schir/Mangle.h>
 
@@ -708,11 +709,17 @@ mlir::FunctionOpInterface nbdl_spec::ReturnOp::getReturnedFunction() {
   return (*this)->getParentOfType<mlir::FunctionOpInterface>();
 }
 
-llvm::LogicalResult nbdl_spec::MemberNameOp::verify() {
-  if (getResult().getType().getName() != getName())
-    return emitOpError("expecting the result type to have the name ")
-      << getName();
-  return mlir::success();
+llvm::StringRef nbdl_spec::DistinctNameOp::getBaseName() {
+  llvm::StringRef Name = getName();
+  return Name.take_front(Name.find('_', getNamePrefix().size()));
+}
+
+llvm::LogicalResult nbdl_spec::DistinctNameOp::verify() {
+  llvm::StringRef Index = getName();
+  if (!Index.consume_front(getNamePrefix()) || Index.empty() ||
+      !llvm::isDigit(Index.front()))
+    return emitOpError("expecting a name like nbdl_tag_0: ") << getName();
+  return llvm::success();
 }
 
 llvm::LogicalResult nbdl_spec::FuncNameOp::verify() {

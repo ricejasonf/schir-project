@@ -237,6 +237,7 @@ llvm::LogicalResult runInferencePasses(mlir::Operation* Op,
       llvm::failed(checkListenAndNotify(Op)))
     return llvm::failure();
   eraseEmptyNotifyHandlers(Op);
+  eraseDistinctNames(Op);
 
   // It is an error to visit a return closure in another function.
   llvm::SmallPtrSet<mlir::Operation*, 4> ForeignReturns;

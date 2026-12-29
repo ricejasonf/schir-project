@@ -75,7 +75,7 @@ mlir::Attribute getNameAttr(mlir::Value V) {
   if (auto Op = V.getDefiningOp<nbdl_spec::LiftStoreOp>())
     V = nbdl_spec::lookThroughLoopArgs(Op.getValue());
   if (auto MN = V.getDefiningOp<nbdl_spec::MemberNameOp>())
-    return MN.getNameAttr();
+    return mlir::TypeAttr::get(MN.getType());
   if (auto SN = V.getDefiningOp<nbdl_spec::StructNameOp>())
     return SN.getNameAttr();
   return {};

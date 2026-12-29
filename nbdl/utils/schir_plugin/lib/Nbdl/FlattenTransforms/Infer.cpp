@@ -574,8 +574,11 @@ struct InferMatchOverloadType : OpRewriteSchirClang<nbdl_spec::MatchOp> {
       ++To;
     }
     for (nbdl_spec::StoreType AltStoreT : AltStoreTs) {
+      DistinctNameRenamer Renamer(Overload, NewOp);
       Rewriter.cloneRegionBefore(Overload, *To, To->end());
       To->getArgument(0).setType(AltStoreT);
+      for (mlir::Operation& CopiedOp : To->front())
+        Renamer.rename(&CopiedOp);
       ++To;
     }
     Rewriter.eraseOp(Op);

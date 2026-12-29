@@ -4,6 +4,7 @@ add_library(Nbdl MODULE Nbdl.cpp
                         Nbdl/TranslateCpp.cpp
                         Nbdl/Dialect.cpp
                         Nbdl/Passes.cpp
+                        Nbdl/FlattenTransforms/DistinctName.cpp
                         Nbdl/FlattenTransforms/Infer.cpp
                         Nbdl/FlattenTransforms/Inline.cpp
                         Nbdl/FlattenTransforms/ListenNotify.cpp

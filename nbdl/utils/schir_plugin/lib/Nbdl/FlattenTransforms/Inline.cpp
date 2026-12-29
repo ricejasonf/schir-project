@@ -328,10 +328,11 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
         Mapping.map(Param, LoopBody->addArgument(Mapped.getType(),
                                                  Mapped.getLoc()));
 
+      DistinctNameRenamer Renamer(CalleeFn.getBody(), Op);
       // The callee body has its own terminator so it
       // replaces both the visit and the discard.
       for (mlir::Operation& CalleeOp : CalleeBody)
-        Rewriter.clone(CalleeOp, Mapping);
+        Renamer.rename(Rewriter.clone(CalleeOp, Mapping));
     }
 
     Rewriter.eraseOp(Discard);
@@ -354,9 +355,10 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
                                        Op.getArgs()))
       Mapping.map(Param, liftArg(Rewriter, Param.getType(), Arg));
 
+    DistinctNameRenamer Renamer(Closure.getBody(), Op);
     // The closure body replaces both the visit and the discard.
     for (mlir::Operation& ClosureOp : ClosureBody)
-      Rewriter.clone(ClosureOp, Mapping);
+      Renamer.rename(Rewriter.clone(ClosureOp, Mapping));
 
     Rewriter.eraseOp(Discard);
     Rewriter.eraseOp(Op);
