@@ -27,6 +27,11 @@ inline bool is_odd(int X) {
   return X % 2;
 }
 
+struct increment_t {
+  void operator()(int& X) const { ++X; }
+};
+inline constexpr increment_t increment{};
+
 #pragma schir_scheme
 {
 (import (nbdl spec))
@@ -37,7 +42,14 @@ inline bool is_odd(int X) {
             choice_s
             holder_alias
             holder_v
-            outer_v)
+            outer_v
+            inited_s
+            middle_s
+            top_s
+            inited_alias
+            inited_variant_s
+            inited_ref_s
+            top_x)
 
 ; // Do not delay the definition of a complete struct.
 ; // CHECK-LABEL: sym_name = "::foo::complete_s"
@@ -92,6 +104,45 @@ inline bool is_odd(int X) {
   (match (get (get (lift-store O) '.h) '.x)
     (else => (lambda (X) (return X)))))
 
+; // Delay the definition of a struct with an init function.
+; // CHECK-LABEL: sym_name = "::foo::inited_s"
+; // CHECK: }) {nbdl.delayed_def} : () -> ()
+(define-struct inited_s (X)
+  (member: '.x 'int (init-args: X)
+           (init-store: (lambda (Self Ctx)
+                          (visit 'foo::increment (mut! Self))))))
+
+; // Delay the definition of each struct that holds a delayed one by value.
+; // CHECK-LABEL: sym_name = "::foo::middle_s"
+; // CHECK: }) {nbdl.delayed_def} : () -> ()
+(define-struct middle_s (X)
+  (member: '.i inited_s (init-args: X)))
+; // CHECK-LABEL: sym_name = "::foo::top_s"
+; // CHECK: }) {nbdl.delayed_def} : () -> ()
+(define-struct top_s (X)
+  (member: '.m middle_s (init-args: X)))
+
+; // CHECK: "nbdl.define_alias"()
+; // CHECK-SAME: sym_name = "::foo::inited_alias"
+; // CHECK-SAME: {nbdl.delayed_def}
+(define-alias inited_alias inited_s)
+
+; // CHECK-LABEL: sym_name = "::foo::inited_variant_s"
+; // CHECK: }) {nbdl.delayed_def} : () -> ()
+(define-struct inited_variant_s ()
+  (member: '.v (!variant-holder 'int inited_s) (init-args:)))
+
+; // Do not delay the definition of a struct that holds a reference.
+; // CHECK-LABEL: sym_name = "::foo::inited_ref_s"
+; // CHECK-NOT: nbdl.delayed_def
+; // CHECK-LABEL: func.func private @"::foo::top_x"
+(define-struct inited_ref_s ((I : (& inited_s)))
+  (member: '.i (& inited_s) (init-args: I)))
+
+(define-fn top_x ((T : top_s)) -> ((!cpp 'int))
+  (match (get (lift-store T) '.m '.i '.x)
+    (else => (lambda (X) (return X)))))
+
 (write-nbdl-module (finalize-module))
 }
 }  // namespace foo
@@ -114,4 +165,17 @@ int main() {
   static_assert(std::is_same_v<foo::holder_alias::value_type, foo::holder_s>);
   foo::holder_alias A{foo::holder_s(5)};
   SCHIR_ASSERT(A.nbdl_get_strong_alias_value().x == 5);
+
+  foo::top_s T(6);
+  SCHIR_ASSERT(T.m.i.x == 7);
+  SCHIR_ASSERT(foo::top_x(T) == 7);
+
+  foo::inited_alias IA{foo::inited_s(8)};
+  SCHIR_ASSERT(IA.nbdl_get_strong_alias_value().x == 9);
+
+  foo::inited_variant_s IV;
+  (void)IV;
+
+  foo::inited_ref_s IR(T.m.i);
+  SCHIR_ASSERT(&IR.i == &T.m.i);
 }

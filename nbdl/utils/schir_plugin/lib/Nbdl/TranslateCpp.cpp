@@ -1113,12 +1113,30 @@ private:
   }
 };
 
+// Return true if T and its nested types are resolved and every struct
+// among them has a C++ definition.
+static bool isDefinedInCpp(mlir::Operation* From, mlir::Type T) {
+  if (schir_common::isPlaceholder(T))
+    return false;
+  if (auto StructT = dyn_cast<StructType>(T))
+    return !getDefinedStructCppTypename(From, StructT).empty();
+  auto HasNested = dyn_cast<HasNestedTypes>(T);
+  if (!HasNested)
+    return true;
+  llvm::SmallVector<mlir::Type, 4> Nested;
+  HasNested.getNestedTypes(From->getParentOfType<mlir::ModuleOp>(), Nested);
+  return llvm::all_of(Nested, [&](mlir::Type SubT) {
+    return isDefinedInCpp(From, SubT);
+  });
+}
+
 class DefineStructWriter : public NbdlSpecWriter {
 public:
   using NbdlSpecWriter::NbdlSpecWriter;
 
-  // Forward declare a struct or alias and mark an incomplete one, or one
-  // whose init function is not external, with DelayedDefAttrName.
+  // Forward declare a struct or alias and mark an incomplete one, one that
+  // holds an undefined class by value, or one whose init function is not
+  // external, with DelayedDefAttrName.
   void DeclareStructLike(StructLike Op) {
     auto StructDef = dyn_cast<DefineStructOp>(Op.getOperation());
     if (StructDef && StructDef.isExternal())
@@ -1130,7 +1148,8 @@ public:
        << DropNamespacePrefix(mlir::SymbolTable::getSymbolName(Op)) << ";\n";
     Flush();
     FuncOp InitFn = StructDef ? lookupInitFn(StructDef) : FuncOp();
-    if (!Op.isComplete() || (InitFn && !InitFn.isExternal()))
+    if (!Op.isComplete() || holdsUndefinedClass(Op) ||
+        (InitFn && !InitFn.isExternal()))
       Op->setAttr(DelayedDefAttrName,
                   mlir::UnitAttr::get(Op.getContext()));
   }
@@ -1143,6 +1162,18 @@ public:
   }
 
 private:
+  // Return true if Op holds a value of a class without a C++ definition.
+  static bool holdsUndefinedClass(StructLike Op) {
+    llvm::SmallVector<mlir::Type, 4> Nested;
+    Op.getStructType().getNestedTypes(Op->getParentOfType<mlir::ModuleOp>(),
+                                      Nested);
+    return llvm::any_of(Nested, [&](mlir::Type T) {
+      auto QT = dyn_cast<QualType>(T);
+      bool IsRef = QT && QT.getRefKind() != RefKind::None;
+      return !IsRef && !isDefinedInCpp(Op, T);
+    });
+  }
+
   // Look up the init function of a struct or return null if it has none.
   static FuncOp lookupInitFn(DefineStructOp Op) {
     std::optional<llvm::StringRef> Name = Op.getInitFn();
@@ -1368,23 +1399,6 @@ translate_cpp(schir::LexerWriterFnRef LexerWriter, mlir::Operation* Op,
     return std::make_tuple(std::string("unhandled operation"),
                 static_cast<schir::SourceLocationEncoding*>(nullptr), Op);
   }
-}
-
-// Return true if T and its nested types are resolved and every struct
-// among them has a C++ definition.
-static bool isDefinedInCpp(mlir::Operation* From, mlir::Type T) {
-  if (schir_common::isPlaceholder(T))
-    return false;
-  if (auto StructT = dyn_cast<StructType>(T))
-    return !getDefinedStructCppTypename(From, StructT).empty();
-  auto HasNested = dyn_cast<HasNestedTypes>(T);
-  if (!HasNested)
-    return true;
-  llvm::SmallVector<mlir::Type, 4> Nested;
-  HasNested.getNestedTypes(From->getParentOfType<mlir::ModuleOp>(), Nested);
-  return llvm::all_of(Nested, [&](mlir::Type SubT) {
-    return isDefinedInCpp(From, SubT);
-  });
 }
 
 std::string getMappedCppTypename(mlir::Value V) {
