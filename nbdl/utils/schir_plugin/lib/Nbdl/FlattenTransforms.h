@@ -8,10 +8,8 @@
 
 #include <nbdl_spec/NbdlDialect.h>
 #include <schir/SchirClang.h>
-#include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/ADT/SmallVector.h>
-#include <mlir/IR/AttrTypeSubElements.h>
 #include <mlir/IR/PatternMatch.h>
 #include <mutex>
 #include <string>
@@ -130,19 +128,10 @@ public:
 template <typename OpTy>
 using OpRewriteSchirClang = RewriteSchirClangBase<mlir::OpRewritePattern<OpTy>>;
 
-// Replace the distinct names that a body declares in one copy of it.
-class DistinctNameRenamer {
-  llvm::DenseMap<nbdl_spec::MemberNameType, nbdl_spec::MemberNameType> Names;
-  mlir::AttrTypeReplacer Replacer;
-
-public:
-  // Choose names that are not declared in the function that contains Dest.
-  DistinctNameRenamer(mlir::Region& Body, mlir::Operation* Dest);
-  DistinctNameRenamer(DistinctNameRenamer const&) = delete;
-
-  // Replace the names in a copied operation of the body.
-  void rename(mlir::Operation* Copy);
-};
+// Instantiate the body of a region at the insertion point with Args as its
+// arguments and with new distinct names in the function that contains Dest.
+void instantiateBody(mlir::RewriterBase& Rewriter, mlir::Region& Body,
+                     mlir::ValueRange Args, mlir::Operation* Dest);
 
 // Erase each declaration of a distinct name outside of a match-fn.
 void eraseDistinctNames(mlir::Operation* Root);

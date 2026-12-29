@@ -11,7 +11,6 @@
 #include <llvm/ADT/SmallVector.h>
 #include <mlir/AsmParser/AsmParser.h>
 #include <mlir/Dialect/Func/IR/FuncOps.h>
-#include <mlir/IR/IRMapping.h>
 #include <mlir/IR/PatternMatch.h>
 #include <memory>
 #include <string>
@@ -322,17 +321,13 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
       auto Loop = nbdl_spec::LoopOp::create(Rewriter, Op.getLoc(), Fn,
                                             MappedArgs);
       mlir::Block* LoopBody = Rewriter.createBlock(&Loop.getBody());
-      mlir::IRMapping Mapping;
-      for (auto [Param, Mapped] : llvm::zip(CalleeBody.getArguments(),
-                                            MappedArgs))
-        Mapping.map(Param, LoopBody->addArgument(Mapped.getType(),
-                                                 Mapped.getLoc()));
+      for (mlir::Value Mapped : MappedArgs)
+        LoopBody->addArgument(Mapped.getType(), Mapped.getLoc());
 
-      DistinctNameRenamer Renamer(CalleeFn.getBody(), Op);
       // The callee body has its own terminator so it
       // replaces both the visit and the discard.
-      for (mlir::Operation& CalleeOp : CalleeBody)
-        Renamer.rename(Rewriter.clone(CalleeOp, Mapping));
+      instantiateBody(Rewriter, CalleeFn.getBody(), LoopBody->getArguments(),
+                      Op);
     }
 
     Rewriter.eraseOp(Discard);
@@ -350,15 +345,13 @@ struct InlineVisit : OpRewriteSchirClang<nbdl_spec::VisitOp> {
 
     mlir::Block& ClosureBody = Closure.getBody().front();
     Rewriter.setInsertionPoint(Discard);
-    mlir::IRMapping Mapping;
+    llvm::SmallVector<mlir::Value, 8> MappedArgs;
     for (auto [Param, Arg] : llvm::zip(ClosureBody.getArguments(),
                                        Op.getArgs()))
-      Mapping.map(Param, liftArg(Rewriter, Param.getType(), Arg));
+      MappedArgs.push_back(liftArg(Rewriter, Param.getType(), Arg));
 
-    DistinctNameRenamer Renamer(Closure.getBody(), Op);
     // The closure body replaces both the visit and the discard.
-    for (mlir::Operation& ClosureOp : ClosureBody)
-      Renamer.rename(Rewriter.clone(ClosureOp, Mapping));
+    instantiateBody(Rewriter, Closure.getBody(), MappedArgs, Op);
 
     Rewriter.eraseOp(Discard);
     Rewriter.eraseOp(Op);

@@ -5,15 +5,35 @@
 //
 #include "../FlattenTransforms.h"
 #include <nbdl_spec/NbdlDialect.h>
+#include <llvm/ADT/DenseMap.h>
+#include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringRef.h>
 #include <llvm/ADT/StringSet.h>
 #include <llvm/ADT/Twine.h>
+#include <mlir/IR/AttrTypeSubElements.h>
+#include <mlir/IR/IRMapping.h>
 #include <mlir/IR/OpDefinition.h>
+#include <mlir/IR/PatternMatch.h>
 #include <optional>
 #include <string>
 
-nbdl_spec::flatten::DistinctNameRenamer::DistinctNameRenamer(
-    mlir::Region& Body, mlir::Operation* Dest) {
+namespace {
+// Replace the distinct names that a body declares in one copy of it.
+class DistinctNameRenamer {
+  llvm::DenseMap<nbdl_spec::MemberNameType, nbdl_spec::MemberNameType> Names;
+  mlir::AttrTypeReplacer Replacer;
+
+public:
+  // Choose names that are not declared in the function that contains Dest.
+  DistinctNameRenamer(mlir::Region& Body, mlir::Operation* Dest);
+  DistinctNameRenamer(DistinctNameRenamer const&) = delete;
+
+  // Replace the names in a copied operation of the body.
+  void rename(mlir::Operation* Copy);
+};
+
+DistinctNameRenamer::DistinctNameRenamer(mlir::Region& Body,
+                                         mlir::Operation* Dest) {
   llvm::SmallVector<nbdl_spec::DistinctNameOp, 4> Decls;
   Body.walk([&](nbdl_spec::DistinctNameOp Decl) { Decls.push_back(Decl); });
   if (Decls.empty())
@@ -40,11 +60,24 @@ nbdl_spec::flatten::DistinctNameRenamer::DistinctNameRenamer(
     });
 }
 
-void nbdl_spec::flatten::DistinctNameRenamer::rename(mlir::Operation* Copy) {
+void DistinctNameRenamer::rename(mlir::Operation* Copy) {
   if (!Names.empty())
     Replacer.recursivelyReplaceElementsIn(Copy, /*replaceAttrs=*/true,
                                           /*replaceLocs=*/false,
                                           /*replaceTypes=*/true);
+}
+} // namespace
+
+void nbdl_spec::flatten::instantiateBody(mlir::RewriterBase& Rewriter,
+                                         mlir::Region& Body,
+                                         mlir::ValueRange Args,
+                                         mlir::Operation* Dest) {
+  mlir::Block& Block = Body.front();
+  mlir::IRMapping Mapping;
+  Mapping.map(Block.getArguments(), Args);
+  DistinctNameRenamer Renamer(Body, Dest);
+  for (mlir::Operation& Op : Block)
+    Renamer.rename(Rewriter.clone(Op, Mapping));
 }
 
 void nbdl_spec::flatten::eraseDistinctNames(mlir::Operation* Root) {

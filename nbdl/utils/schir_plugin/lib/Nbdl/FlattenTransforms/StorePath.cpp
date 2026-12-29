@@ -144,13 +144,9 @@ struct ExpandMatchPath : mlir::OpRewritePattern<nbdl_spec::MatchOp> {
                            {Loc});
       auto NotMatchedT = nbdl_spec::TagType::get(Ctx, mlir::TypeAttr::get(
           nbdl_spec::CppType::get(Ctx, "nbdl::not_matched")));
-      mlir::Block& Else = Op.getOverloads().back().front();
-      mlir::IRMapping Mapping;
-      Mapping.map(Else.getArgument(0),
-                  nbdl_spec::TagOp::create(Rewriter, Loc, NotMatchedT));
-      DistinctNameRenamer Renamer(Op.getOverloads().back(), Op);
-      for (mlir::Operation& ElseOp : Else)
-        Renamer.rename(Rewriter.clone(ElseOp, Mapping));
+      mlir::Value NotMatched =
+        nbdl_spec::TagOp::create(Rewriter, Loc, NotMatchedT);
+      instantiateBody(Rewriter, Op.getOverloads().back(), NotMatched, Op);
     }
   };
 
