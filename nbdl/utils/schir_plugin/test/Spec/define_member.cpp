@@ -149,6 +149,15 @@ namespace foo {
         (visit 'foo::increment (mut! Nested)))))
     (visit 'foo::increment (mut! Count)))
 
+  ; // Define members as operands, also after an operand that is matched.
+  (define-match-fn add_operands (Ctx)
+    (visit 'foo::set
+           (mut! (define-member Ctx '.dest 'int (init-args: 0)))
+           (define-member Ctx '.src 'int (init-args: 4)))
+    (visit 'foo::set
+           (mut! (get Ctx '.src))
+           (get (define-member Ctx '.other 'int (init-args: 6)))))
+
   ; // Define a member on the root of a member.
   (define-match-fn add_to_root (Self)
     (define Total (define-member (get-root Self) '.total 'int (init-args: 7)))
@@ -166,6 +175,7 @@ namespace foo {
     (member: '.a 'int (init-args: 2)
              (init-store: (lambda (Self Ctx)
                             (visit add_returned Ctx)
+                            (visit add_operands Ctx)
                             (visit add_recursive Self Ctx)
                             (visit add_to_root Self)))))
 
@@ -222,6 +232,8 @@ int main() {
   SCHIR_ASSERT(Returned.nested == 6);
   SCHIR_ASSERT(Returned.total == 8);
   SCHIR_ASSERT(Returned.looped == 4);
+  SCHIR_ASSERT(Returned.dest == 4);
+  SCHIR_ASSERT(Returned.src == 6);
 
   foo::listening Listening;
   foo::send_ping(Listening, foo::ping{});

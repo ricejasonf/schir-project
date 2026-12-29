@@ -16,18 +16,6 @@ using int_or_float = nbdl::variant<int, float>;
 // Expect each error of the inference passes as a note.
 // expected-error@* 6 {{nbdl inference passes failed}}
 
-// Use define-member as an operand.
-// expected-error@+7 {{define-member cannot be used as an operand}}
-// expected-note@* {{error raised here}}
-#pragma schir_scheme
-{
-(import (nbdl spec))
-(define-match-fn use_as_operand (Self Ctx)
-  (visit 'foo::ignore
-         (define-member Ctx '.x 'int (init-args: 1))))
-(finalize-module)
-}
-
 // Match a store in the init args.
 // expected-error@+5 {{operation failed verification}}
 // expected-note@+5 {{cannot match a store in the init args of a member: x}}

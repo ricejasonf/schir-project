@@ -995,8 +995,6 @@
                       (lambda (V) (build-cont KeyLoc V)))))))))
 
     (define (define-member-aux StoreLoc Store Loc Key Value)
-      (when matching-results?
-        (error-with-loc Loc "define-member cannot be used as an operand"))
       (close-previous-scope)
       (%match-store StoreLoc Store
         (lambda (Self)
@@ -1005,7 +1003,9 @@
               StoreLoc
               "expecting a store to define-member (see lift-store)"))
           (%struct-member Loc Self (list Key Value Loc))
-          (build-discard Loc (build-unit))))
+          ;; Do not terminate the block of an operand.
+          (unless matching-results?
+            (build-discard Loc (build-unit)))))
       (%get StoreLoc Store (list (cons Key Loc))))
 
     ;; Define a member of the struct Store and return its path (see get).
