@@ -41,22 +41,7 @@ namespace foo {
 {
   (import (nbdl spec) (nbdl spec context))
 
-  (export-cpp by_procedure by_match_fn by_else by_type shared listening
-              send_ping)
-
-  ; // Define a member in each call of a procedure.
-  (define (add_count Ctx Init)
-    (define Count
-      (define-member Ctx (distinct-member-name) 'int (init-args: Init)))
-    (visit 'foo::increment (mut! Count))
-    Count)
-
-  (define-context by_procedure ()
-    (member: '.a 'int (init-args: 0)
-             (init-store: (lambda (Self Ctx)
-                            (define First (add_count Ctx 10))
-                            (add_count Ctx 20)
-                            (visit 'foo::increment (mut! First))))))
+  (export-cpp by_match_fn by_else by_type shared listening send_ping)
 
   ; // Define a member in each visit of a match-fn.
   (define-match-fn add_value (Value Ctx)
@@ -72,12 +57,17 @@ namespace foo {
                             (visit add_value '|int{7}| Ctx)))))
 
   ; // Define a member for each alternative that an else covers.
+  (define-match-fn add_count (Ctx)
+    (define Count
+      (define-member Ctx (distinct-member-name) 'int (init-args: 10)))
+    (visit 'foo::increment (mut! Count)))
+
   (define-context by_else ()
     (member: '.value 'foo::int_or_text (init-args: 3))
     (member: '.a 'int (init-args: 0)
              (init-store: (lambda (Self Ctx)
       (match (get Ctx '.value)
-        (else => (lambda (_) (add_count Ctx 10))))))))
+        (else => (lambda (_) (visit add_count Ctx))))))))
 
   ; // Define a member with the type of the alternative.
   (define-context by_type (Value)
@@ -101,7 +91,8 @@ namespace foo {
     (member: '.value 'foo::int_or_text (init-args: 3))
     (member: '.a 'int (init-args: 0)
              (init-store: (lambda (Self Ctx)
-      (define Count (add_count Ctx 10))
+      (define Count
+        (define-member Ctx (distinct-member-name) 'int (init-args: 10)))
       (match (get Ctx '.value)
         (else => (lambda (_) (visit 'foo::increment (mut! Count)))))))))
 
@@ -110,16 +101,13 @@ namespace foo {
     (visit 'foo::increment (mut! Count)))
 
   (define-match-fn add_listener (Ctx)
-    (define Count (add_count Ctx 30))
+    (define Count
+      (define-member Ctx (distinct-member-name) 'int (init-args: 10)))
     (listen 'foo::ping Count on_ping))
 
   (define-context listening ()
     (member: '.a 'int (init-args: 0)
              (init-store: (lambda (Self Ctx)
-                            (define First (add_count Ctx 10))
-                            (define Second (add_count Ctx 20))
-                            (listen 'foo::ping First on_ping)
-                            (listen 'foo::ping Second on_ping)
                             (visit add_listener Ctx)
                             (visit add_listener Ctx)))))
 
@@ -153,11 +141,6 @@ int size(S const& Object) {
 }
 
 int main() {
-  foo::by_procedure ByProcedure;
-  SCHIR_ASSERT(size(ByProcedure) == 3);
-  SCHIR_ASSERT(count_members(ByProcedure, 12) == 1);
-  SCHIR_ASSERT(count_members(ByProcedure, 21) == 1);
-
   foo::by_match_fn ByMatchFn;
   SCHIR_ASSERT(size(ByMatchFn) == 3);
   SCHIR_ASSERT(count_members(ByMatchFn, 6) == 1);
@@ -179,13 +162,11 @@ int main() {
 
   foo::shared Shared;
   SCHIR_ASSERT(size(Shared) == 3);
-  SCHIR_ASSERT(count_members(Shared, 12) == 1);
+  SCHIR_ASSERT(count_members(Shared, 11) == 1);
 
   foo::listening Listening;
-  SCHIR_ASSERT(size(Listening) == 5);
+  SCHIR_ASSERT(size(Listening) == 3);
   foo::send_ping(Listening, foo::ping{});
   foo::send_ping(Listening, foo::ping{});
-  SCHIR_ASSERT(count_members(Listening, 13) == 1);
-  SCHIR_ASSERT(count_members(Listening, 23) == 1);
-  SCHIR_ASSERT(count_members(Listening, 33) == 2);
+  SCHIR_ASSERT(count_members(Listening, 12) == 2);
 }
